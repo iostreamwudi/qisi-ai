@@ -581,11 +581,11 @@ export function LessonPrepWorkspace() {
   return (
     <div
       data-testid="qisi-lesson-prep-workspace"
-      className="flex h-full min-h-0 w-full flex-1 bg-background text-foreground"
+      className="flex h-full min-h-0 w-full flex-1 overflow-hidden bg-background text-foreground"
     >
       {/* Left Sidebar: Saved Lesson Plans */}
-      <aside className="flex w-[280px] shrink-0 flex-col border-r border-border/60 bg-muted/20">
-        <div className="border-b border-border/50 px-3.5 py-3.5">
+      <aside className="flex w-[280px] shrink-0 flex-col overflow-hidden border-r border-border/60 bg-muted/20">
+        <div className="shrink-0 border-b border-border/50 px-3.5 py-4">
           <div>
             <h2 className="text-[14px] font-semibold tracking-tight text-foreground">我的教案</h2>
             <p className="mt-0.5 text-[11.5px] text-muted-foreground">教研沉淀 · 与对话实时互通</p>
@@ -741,9 +741,9 @@ export function LessonPrepWorkspace() {
         ) : (
           <>
             {/* Top Sticky Header */}
-            <header className="shrink-0 border-b border-border/60 bg-background/95 px-8 py-5 backdrop-blur-xs">
-              <div className="mx-auto flex max-w-[920px] flex-wrap items-start justify-between gap-4">
-                <div className="min-w-0 flex-1 space-y-1.5">
+            <header className="shrink-0 border-b border-border/60 bg-background/95 px-6 py-4 backdrop-blur-xs sm:px-8">
+              <div className="mx-auto flex max-w-[920px] flex-col gap-3">
+                <div className="w-full min-w-0 space-y-1.5">
                   {editing && editDraft ? (
                     <div className="flex flex-wrap items-center gap-2 text-[12px]">
                       <input
@@ -779,13 +779,13 @@ export function LessonPrepWorkspace() {
                       </label>
                     </div>
                   ) : (
-                    <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[12px] text-muted-foreground">
                       <span
                         data-testid="qisi-detail-textbook-badge"
-                        className="inline-flex items-center gap-1 rounded-md border border-[#0e7490]/30 bg-[#0e7490]/10 px-2 py-0.5 font-medium text-[#0e7490] dark:text-cyan-300"
+                        className="inline-flex max-w-full items-center gap-1 rounded-md border border-[#0e7490]/30 bg-[#0e7490]/10 px-2 py-0.5 font-medium leading-snug text-[#0e7490] dark:text-cyan-300"
                       >
-                        <BookOpen className="size-3" />
-                        {formatTextbookFullLabel(activePlan)}
+                        <BookOpen className="size-3 shrink-0" />
+                        <span className="truncate">{formatTextbookFullLabel(activePlan)}</span>
                       </span>
                       <span className="inline-flex items-center rounded-md bg-muted px-2 py-0.5 font-medium text-foreground/80">
                         {activePlan.subject}
@@ -843,7 +843,7 @@ export function LessonPrepWorkspace() {
                   )}
                 </div>
 
-                <div className="flex max-w-full flex-wrap items-center gap-2">
+                <div className="flex w-full flex-wrap items-center gap-2">
                   {editing ? (
                     <>
                       <button
@@ -932,7 +932,7 @@ export function LessonPrepWorkspace() {
                         data-testid="qisi-launch-classroom-btn"
                         onClick={() => void handleLaunchClassroom()}
                         disabled={launching}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0e7490] px-4 text-[12.5px] font-medium text-white shadow-xs transition-colors hover:bg-[#0b5e75] disabled:opacity-60"
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0e7490] px-4 text-[12.5px] font-medium text-white shadow-xs transition-colors hover:bg-[#0b5e75] disabled:opacity-60 lg:ml-auto"
                       >
                         {launching ? (
                           <Loader2 className="size-3.5 animate-spin" />

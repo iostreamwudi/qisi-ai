@@ -2283,7 +2283,9 @@ function WorkspaceShellController({ initialPanes }: { readonly initialPanes: Wor
         ) : render.view && render.view !== WORKSPACE_LIBRARY_VIEW ? (
           <main
             data-testid={`workspace-host-view-${render.view}`}
-            className="ws-canvas relative flex min-w-0 flex-1 flex-col overflow-y-auto"
+            className={`ws-canvas relative flex min-h-0 min-w-0 flex-1 flex-col ${
+              render.view === 'lesson-prep' ? 'overflow-hidden' : 'overflow-y-auto'
+            }`}
           >
             {hostPages.get(render.view)?.render?.()}
           </main>
