@@ -1,0 +1,13 @@
+{
+  "title": "Documentation",
+  "pages": [
+    "getting-started",
+    "configuration",
+    "supported-models",
+    "chatgpt-plan",
+    "deployment",
+    "hosting",
+    "voxcpm",
+    "vocational-task-engine"
+  ]
+}
