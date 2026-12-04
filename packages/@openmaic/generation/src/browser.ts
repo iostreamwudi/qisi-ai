@@ -27,3 +27,20 @@ export {
   interactiveAssetBaseUrl,
   interactiveLibraryUrl,
 } from './interactive-libraries.js';
+export {
+  SLIDE_VISUAL_THEMES,
+  SLIDE_VISUAL_THEME_LIST,
+  STICKER_CATALOG,
+  buildRoundedRectGeometry,
+  isPlainSharpRectanglePath,
+  isValidStickerId,
+  resolveStickerReference,
+  resolveThemeForGrade,
+  restyleSlideWithTheme,
+} from './slide-visual-themes.js';
+export type {
+  SlideVisualTheme,
+  SlideVisualThemeId,
+  SlideVisualThemePreference,
+  StickerEntry,
+} from './slide-visual-themes.js';

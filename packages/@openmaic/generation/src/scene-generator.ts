@@ -37,6 +37,7 @@ import { findInteractiveScriptSyntaxFailure } from './interactive-script-validat
 import { parseActionsFromStructuredOutput } from './action-parser.js';
 import { parseJsonResponse } from './json-repair.js';
 import { sanitizeSlideElements } from './slide-layout-sanitizer.js';
+import { resolveStickerReference } from './slide-visual-themes.js';
 import {
   buildCourseContext,
   formatAgentsForPrompt,
@@ -377,6 +378,16 @@ export function resolveImageIds(
           return null; // Remove invalid image elements
         }
         const src = el.src as string;
+
+        // Verified local cute vector sticker (`/stickers/<id>.svg` or `sticker:<id>`)
+        const resolvedSticker = resolveStickerReference(src);
+        if (resolvedSticker === null) {
+          log.warn(`Unknown sticker reference "${src}", removing element`);
+          return null;
+        }
+        if (typeof resolvedSticker === 'string') {
+          return { ...el, src: resolvedSticker, fixedRatio: true };
+        }
 
         // If src is an image ID reference, replace with actual URL
         if (isImageIdReference(src)) {

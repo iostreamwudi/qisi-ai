@@ -50,6 +50,7 @@ import {
 import { cn } from '@/lib/utils';
 import type { StageMode } from '@/lib/types/stage';
 import { ClassroomModeSwitch } from '@/components/workbench/ClassroomModeSwitch';
+import { StageThemeSwitcher } from '@/components/qisi/SlideStyleControls';
 
 interface ExportMenuItemProps {
   readonly icon: ReactNode;
@@ -563,6 +564,7 @@ export function HeaderControls({
           <span className="hidden sm:inline whitespace-nowrap">{t('stage.makeOwnCourse')}</span>
         </Link>
       ) : null}
+      {showCourseActions && isOwner ? <StageThemeSwitcher compact={compact} /> : null}
       {workbenchControls ? exportMenu : null}
       {workbenchCluster}
       {onToggleEditMode && !workbenchControls && (

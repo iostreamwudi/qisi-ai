@@ -37,21 +37,28 @@ Build a NEW stage only when there are no persisted pages yet. Then, in this orde
 
 ## Slide Visual Quality Law (`design` Brief Discipline — CRITICAL)
 
-Every slide is generated independently from its `brief` + `design`. Bad `design` briefs produce messy, overlapping slides. Always enforce these rules when writing `design`:
+Every slide is generated independently from its `brief` + `design`. To make every K12 courseware feel **warm, cute, lively, and NEVER stiff or corporate**, ALWAYS obey these rules when writing `design`:
 
-1. **NEVER request hand-drawn physical clip-art (严禁要求用形状画实物简笔画)**
-   - NEVER write `design` instructions like *"draw 3 pencils and 2 erasers using shapes"* or *"draw apples/beakers/people with rectangles and circles"*. Primitive shapes stacked into fake drawings always look crude and misaligned.
-   - Instead, specify **clean pedagogical visual diagrams**:
-     - For elementary/middle-school math quantities & part-part-whole problems (如看图列式、大括号求总数与部分): specify a **clean segmented strip/bar model (条形图/线段图)** — two cleanly aligned colored bars (`已知部分 A` | `已知部分 B`) paired with a clean total span bar (`总数：？`) below, or uniform aligned counter blocks + crisp equation box!
-     - For processes / steps: **3 equal-width step cards** connected by thin `LineElement` arrows (60px gap) with centered circular number badges (`ShapeElement.text`).
-     - For comparisons / error diagnosis: **2-column comparison cards** (e.g., 常见错解 vs 规范解法) or a clean **`TableElement`**.
-     - For formulas & derivations: dedicated **`LatexElement`** blocks inside a highlighted formula card.
-     - For data trends: **`ChartElement`**.
-2. **NEVER request ASCII curly braces (`{` / `}`) or text-art brackets**
-   - NEVER ask for rotated `{` or `}` characters to simulate a horizontal curly brace (`大括号`). `TextElement` does NOT rotate and broken braces crash straight into text below. Use clean segmented bar models or orthogonal `LineElement` brackets + centered pill badges instead.
-3. **Keep density airy & cards generously padded**
-   - Maximum **3–5 focal regions** per slide; keep bullet text concise (≤ 25 Chinese characters per bullet; put rich verbal explanation in the teacher's verbatim script, NOT crammed onto the slide!).
-   - Explicitly specify in `design`: **all circle badges (`1/2/3/?`) use `ShapeElement.text` (`align: "middle"`), every card reserves ≥ 20px bottom inner padding, and stacked text blocks keep ≥ 14px vertical gap.**
+1. **Age-Adaptive Theme & Bundled Chinese Typography (按学段自动匹配可爱梯度)**
+   - **小学 1–3 年级（默认「奶油童趣」`cream-playful`）**: Cream canvas `#FFFBF2`, warm cocoa ink `#43322D`, candy peach `#F48C56` + sky blue `#5BA8DF` + mint `#57B887`, large `r=20` rounded cards with soft warm shadows & dashed journal borders, **`ZCOOL KuaiLe` (站酷快乐体)** for titles/pills + **`LXGW WenKai` (霞鹜文楷)** for body & speech bubbles!
+   - **小学 4–6 年级（默认「暖阳绘本」`sunny-storybook`）**: Warm apricot canvas `#FEF9EF`, honey `#E68A3E` + sprout green `#4E9F76`, `r=18` rounded cards, **`LXGW WenKai`** titles + **`Noto Sans SC`** body.
+   - **初中 7–9 年级（默认「薄荷手账」`mint-journal`）**: Soft mint canvas `#F5FBF8`, mint teal `#2B9E82` + campus blue `#4E86D6` + soft coral `#ED8965`, `r=16` rounded cards, **`LXGW WenKai`** titles + **`Noto Sans SC`** body.
+   - **数理实验通用（「清新校园」`fresh-campus`）**: Soft sky canvas `#F5F8FD`, `#3B82C4` + `#2EA38B`, `r=14` rounded cards.
+   - **高中 10–12 年级（默认「柔和质感」`soft-refined`）**: Warm ivory `#FAF9F6`, slate blue `#3D6B8E` + warm gold `#B5844A`, `r=12` refined rounded cards, **`Noto Sans SC`** body + **`LXGW WenKai`** quotes.
+   - If the teacher explicitly picked a style (e.g. `[课件视觉风格：奶油童趣]`), lock ALL slides in the deck to that exact theme!
+
+2. **Use Built-In Cute Vector Stickers (`sticker:<id>`) — NEVER Fake Clip-Art with Primitive Rectangles!**
+   - NEVER ask to draw pencils/erasers/apples/animals using rectangles or circles!
+   - Instead, specify our **built-in 0-latency cute vector stickers** directly in `design`:
+     - **Elementary math counting & word problems**: Specify evenly spaced rows of real cute stickers — `sticker:pencil`, `sticker:eraser`, `sticker:apple`, `sticker:orange`, `sticker:strawberry`, `sticker:banana`, `sticker:candy`, `sticker:balloon`, `sticker:flower`, `sticker:star`, `sticker:block`, `sticker:soccer`, `sticker:duck`, `sticker:storybook` — paired with clean rounded bar models & equation boxes!
+     - **Elementary "想想议议 / 易错提醒 / 课堂闯关"**: Specify our cute owl mascot **`sticker:xiaosi-think` / `sticker:xiaosi-tip` / `sticker:xiaosi-cheer` / `sticker:xiaosi-star`** placed beside a **rounded speech bubble** (`roundMessage` with dashed border) instead of a stiff flat warning bar!
+     - **Middle/High school & STEM**: Use crisp thematic stickers like `sticker:lightbulb`, `sticker:magnifier`, `sticker:beaker`, `sticker:magnet`, `sticker:globe`, `sticker:clock`, `sticker:ruler`, `sticker:notebook`, `sticker:check-badge`, `sticker:bell`, `sticker:trophy`, `sticker:rocket` sparingly as clean accents.
+
+3. **Soft, Journal-Style Modules (拒绝直角硬盒子)**
+   - Every content card uses generous rounded corners (`r=12–20px`) + soft floating warm shadow + pastel tint or subtle dashed border.
+   - NEVER request ASCII curly braces (`{` / `}`) or rotated text brackets.
+   - Keep **3–5 focal regions** per slide, concise bullets (≤ 25 Chinese chars per bullet; rich spoken explanation goes in the teacher script), `ShapeElement.text` (`align: "middle"`) for circle badges & wide pills, ≥ 20px card bottom padding, and ≥ 12px gap between stickers and text.
+
 4. **Stay inside safe canvas margins**
    - Canvas is `1000 × 562.5 px`; keep all elements within `[50, 950]` horizontally and `[45, 515]` vertically.
 

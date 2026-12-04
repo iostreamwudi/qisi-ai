@@ -38,6 +38,8 @@ import { LessonCustomBlocksSection } from './LessonBlockEditor';
 import { exportLessonPlanDocx } from '@/lib/qisi/export-lesson-docx';
 import { useTeacherProfile } from './TeacherProfileDialog';
 import { TextbookInlinePicker, type TextbookValue } from './TextbookSelector';
+import { SlideStyleChip, buildSlideStylePromptPrefix } from './SlideStyleControls';
+import type { SlideVisualThemePreference } from '@openmaic/generation/browser';
 import {
   formatTextbookFullLabel,
   formatTextbookShortBadge,
@@ -99,6 +101,8 @@ export function LessonPrepWorkspace() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<DetailTab>('overview');
+  const [coursewareThemePref, setCoursewareThemePref] =
+    useState<SlideVisualThemePreference>('auto');
 
   // Create modal state
   const [createOpen, setCreateOpen] = useState(false);
@@ -549,7 +553,8 @@ export function LessonPrepWorkspace() {
     if (!activePlan || launching) return;
     setLaunching(true);
     try {
-      const prompt = buildClassroomPromptFromLesson(activePlan);
+      const stylePrefix = buildSlideStylePromptPrefix(coursewareThemePref);
+      const prompt = `${stylePrefix}${buildClassroomPromptFromLesson(activePlan)}`;
       const session = await createWorkbenchSession({ prompt });
       // Persist two-way link between this lesson plan and its courseware session
       await fetch(`/api/lesson-prep/${activePlan.id}`, {
@@ -927,20 +932,29 @@ export function LessonPrepWorkspace() {
                           查看关联课件
                         </button>
                       )}
-                      <button
-                        type="button"
-                        data-testid="qisi-launch-classroom-btn"
-                        onClick={() => void handleLaunchClassroom()}
-                        disabled={launching}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0e7490] px-4 text-[12.5px] font-medium text-white shadow-xs transition-colors hover:bg-[#0b5e75] disabled:opacity-60 lg:ml-auto"
-                      >
-                        {launching ? (
-                          <Loader2 className="size-3.5 animate-spin" />
-                        ) : (
-                          <Play className="size-3.5 fill-current" />
-                        )}
-                        以此教案一键生成备课课件
-                      </button>
+                      <div className="flex items-center gap-2 lg:ml-auto">
+                        <SlideStyleChip
+                          value={coursewareThemePref}
+                          onChange={setCoursewareThemePref}
+                          disabled={launching}
+                          compact
+                          testId="qisi-lesson-style-chip"
+                        />
+                        <button
+                          type="button"
+                          data-testid="qisi-launch-classroom-btn"
+                          onClick={() => void handleLaunchClassroom()}
+                          disabled={launching}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0e7490] px-4 text-[12.5px] font-medium text-white shadow-xs transition-colors hover:bg-[#0b5e75] disabled:opacity-60"
+                        >
+                          {launching ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : (
+                            <Play className="size-3.5 fill-current" />
+                          )}
+                          以此教案一键生成备课课件
+                        </button>
+                      </div>
                     </>
                   )}
                 </div>

@@ -83,6 +83,11 @@ import {
   TextbookComposerChip,
   type ComposerTextbookChoice,
 } from '@/components/qisi/TextbookSelector';
+import {
+  SlideStyleChip,
+  buildSlideStylePromptPrefix,
+} from '@/components/qisi/SlideStyleControls';
+import type { SlideVisualThemePreference } from '@openmaic/generation/browser';
 import { useTeacherProfile } from '@/components/qisi/TeacherProfileDialog';
 import { inferStageFromSubjectOrGrade, type K12Stage } from '@/lib/qisi/textbook-catalog';
 
@@ -154,6 +159,7 @@ export function ProLaunchPanel({
   const inputRef = useRef<ComposerInputHandle | null>(null);
   const [speechActive, setSpeechActive] = useState(false);
   const [selectedTextbook, setSelectedTextbook] = useState<ComposerTextbookChoice | null>(null);
+  const [selectedSlideTheme, setSelectedSlideTheme] = useState<SlideVisualThemePreference>('auto');
   const { profile: teacherProfile } = useTeacherProfile();
   const handleTranscription = useCallback((text: string) => {
     inputRef.current?.insertTranscription(text);
@@ -458,7 +464,10 @@ export function ProLaunchPanel({
             .filter(Boolean)
             .join(' · ')}】\n`
         : '';
-    const text = `${textbookPrefix}${rawText}`;
+    const stylePrefix = !rawText.includes('【课件视觉风格：')
+      ? buildSlideStylePromptPrefix(selectedSlideTheme)
+      : '';
+    const text = `${textbookPrefix}${stylePrefix}${rawText}`;
     const ready = seededText ? !!seededText.trim() : hasWords;
     // `submitting` is render state: two calls before the next render would both
     // read false. The ref is what actually admits one create at a time.
@@ -681,6 +690,11 @@ export function ProLaunchPanel({
               replacePrompt(draft);
               pendingCaret.current = draft.length;
             }}
+          />
+          <SlideStyleChip
+            value={selectedSlideTheme}
+            onChange={setSelectedSlideTheme}
+            disabled={submitting}
           />
           <div className="flex-1" />
           <VoiceButton

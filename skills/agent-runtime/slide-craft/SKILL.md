@@ -298,3 +298,4 @@ a formula, a density judgement, or text you suspect overflows.
 - **Parallel elements share exact numbers.** Copy them from the inventory.
 - **Cut words before you grow boxes.** A page that only fits at 12px is a page
   with too much on it.
+- **Keep cards warm and rounded, never stiff sharp boxes.** Use true-aspect-ratio rounded rect paths (`viewBox: [width, height]`, `r=18–20` for elementary, `16` for middle school, `12` for high school), soft warm `shadow`, pastel `outline` (`solid` or `dashed`), bundled Chinese fonts (`ZCOOL KuaiLe` / `LXGW WenKai` / `Noto Sans SC`), and verified cute vector stickers (`/stickers/<id>.svg`, `fixedRatio: true`) for elementary manipulatives & XiaoSi speech bubbles.

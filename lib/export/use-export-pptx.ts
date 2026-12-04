@@ -747,6 +747,30 @@ export async function buildPptxBlob(
           }
         }
 
+        // Rasterize SVG stickers to crisp high-DPI PNG so WPS / PowerPoint / Keynote all render cleanly
+        if (isSVGImage(resolvedSrc) && typeof document !== 'undefined') {
+          try {
+            const targetW = Math.max(240, Math.round(el.width * 3));
+            const targetH = Math.max(240, Math.round(el.height * 3));
+            resolvedSrc = await new Promise<string>((resolve, reject) => {
+              const img = new Image();
+              img.onload = () => {
+                const canvas = document.createElement('canvas');
+                canvas.width = targetW;
+                canvas.height = targetH;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) return reject(new Error('No 2d context'));
+                ctx.drawImage(img, 0, 0, targetW, targetH);
+                resolve(canvas.toDataURL('image/png'));
+              };
+              img.onerror = reject;
+              img.src = resolvedSrc;
+            });
+          } catch {
+            // Fall back to SVG data URL if browser canvas rasterization fails
+          }
+        }
+
         const options: pptxgen.ImageProps = {
           x: el.left / ratioPx2Inch,
           y: el.top / ratioPx2Inch,

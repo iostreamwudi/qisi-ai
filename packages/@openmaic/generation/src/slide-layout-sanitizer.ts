@@ -1,19 +1,27 @@
 /**
- * Deterministic post-generation layout & aesthetics sanitizer for slides.
+ * Deterministic post-generation layout & cute-storybook aesthetics sanitizer.
  *
- * Catches and repairs the highest-frequency LLM slide generation defects
- * without any extra model latency:
- *   1. Removes broken standalone ASCII brace/bracket hacks (`{`, `}`, `┌┐`)
- *      that LLMs emit with `rotate: 90` to fake horizontal curly braces
- *      before `rotate: 0` resets them into vertical text crashing through labels.
- *   2. Snaps short badge text (`1`, `2`, `3`, `?`, `A`) onto small circular/pill
- *      shapes underneath with dead-center alignment and compact line-height.
- *   3. Clamps excessive line stroke widths (`width > 6`) that produce giant arrows.
- *   4. Clamps off-canvas coordinates safely inside the 1000×562.5 slide viewport.
- *   5. Resolves vertical text-on-text collisions and bottom card border overflows.
+ * Catches and repairs high-frequency LLM slide generation defects AND applies
+ * automatic cream-pastel softening without any extra model latency:
+ *   1. Removes broken standalone ASCII brace/bracket hacks (`{`, `}`, `┌┐`).
+ *   2. Resolves & validates built-in cute vector stickers (`sticker:<id>` -> `/stickers/<id>.svg`),
+ *      dropping hallucinated IDs, locking aspect ratio, capping decorative clutter,
+ *      and keeping stickers clear of text boxes.
+ *   3. Auto-softens stiff sharp rectangular cards, pills, and thin strips into
+ *      distortion-free rounded rectangle paths (`viewBox: [width, height]`) and
+ *      injects subtle warm floating shadows on unshadowed light cards.
+ *   4. Snaps short badge text (`1`, `2`, `3`, `?`, `A`) onto small circular/pill
+ *      shapes underneath with dead-center alignment and auto-widens tight pills.
+ *   5. Clamps excessive line stroke widths (`width > 6`) and off-canvas coordinates.
+ *   6. Resolves vertical text-on-text collisions and bottom card border overflows.
  */
-import type { PPTElement, PPTShapeElement, PPTTextElement } from '@openmaic/dsl';
+import type { PPTElement, PPTImageElement, PPTShapeElement, PPTTextElement } from '@openmaic/dsl';
 import type { GeneratedSlideData } from './pipeline-types.js';
+import {
+  buildRoundedRectGeometry,
+  isPlainSharpRectanglePath,
+  resolveStickerReference,
+} from './slide-visual-themes.js';
 
 const CANVAS_W = 1000;
 const CANVAS_H = 562.5;
@@ -23,6 +31,7 @@ const SAFE_MIN_Y = 20;
 const SAFE_MAX_Y = CANVAS_H - 22;
 
 const BROKEN_ASCII_ART_RE = /^[{}[\]()┌┐└┘├┤┬┴┼─━│┃~～_＿\-—═║╔╗╚╝]+$/;
+const MAX_STICKERS_PER_SLIDE = 18; // Allows up to ~14 small counting manipulatives + 4 mascot/accent stickers
 
 function stripHtml(html: string): string {
   return (html || '')
@@ -82,11 +91,36 @@ function horizontalOverlapRatio(
   return inter / minW;
 }
 
+function boxesOverlapArea(
+  a: { left: number; top: number; width: number; height: number },
+  b: { left: number; top: number; width: number; height: number },
+): number {
+  const ix = Math.max(0, Math.min(a.left + a.width, b.left + b.width) - Math.max(a.left, b.left));
+  const iy = Math.max(0, Math.min(a.top + a.height, b.top + b.height) - Math.max(a.top, b.top));
+  return ix * iy;
+}
+
+function hexLuminance(hex: string): number | null {
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec((hex || '').trim());
+  if (!m) return null;
+  let raw = m[1];
+  if (raw.length === 3) {
+    raw = raw
+      .split('')
+      .map((c) => c + c)
+      .join('');
+  }
+  const r = parseInt(raw.slice(0, 2), 16) / 255;
+  const g = parseInt(raw.slice(2, 4), 16) / 255;
+  const b = parseInt(raw.slice(4, 6), 16) / 255;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
 export function sanitizeSlideElements(
   rawElements: GeneratedSlideData['elements'],
 ): GeneratedSlideData['elements'] {
-  // Deep-shallow clone each element so we never mutate caller inputs
   const list: PPTElement[] = [];
+  let stickerCount = 0;
 
   for (const raw of rawElements as unknown as PPTElement[]) {
     if (!raw || typeof raw !== 'object') continue;
@@ -99,6 +133,30 @@ export function sanitizeSlideElements(
       }
     }
 
+    // 1b. Resolve & validate built-in cute SVG stickers (`sticker:<id>` -> `/stickers/<id>.svg`)
+    if (raw.type === 'image') {
+      const img = raw as PPTImageElement;
+      const stickerResolved = resolveStickerReference(img.src || '');
+      if (stickerResolved === null) {
+        // Hallucinated unknown sticker ID — drop cleanly to avoid broken image icon
+        continue;
+      }
+      if (typeof stickerResolved === 'string') {
+        if (stickerCount >= MAX_STICKERS_PER_SLIDE) continue;
+        stickerCount += 1;
+        // All built-in stickers are square 120x120 SVGs — lock 1:1 aspect ratio so they never squish
+        const side = Math.max(24, Math.min(220, Math.round(Math.min(img.width || 64, img.height || 64))));
+        list.push({
+          ...img,
+          src: stickerResolved,
+          width: side,
+          height: side,
+          fixedRatio: true,
+        });
+        continue;
+      }
+    }
+
     // 2. Clamp runaway line stroke widths (e.g. width=60 creates 180px arrowheads)
     if (raw.type === 'line') {
       const clampedW = typeof raw.width === 'number' ? Math.min(Math.max(raw.width, 1), 6) : 3;
@@ -106,15 +164,67 @@ export function sanitizeSlideElements(
       continue;
     }
 
-    // 3. Ensure shape.text defaults to middle alignment
-    if (raw.type === 'shape' && raw.text) {
-      list.push({
-        ...raw,
-        text: {
-          ...raw.text,
-          align: raw.text.align ?? 'middle',
-        },
-      });
+    // 3. Auto-soften stiff sharp rectangle cards/pills + ensure shape.text middle alignment
+    if (raw.type === 'shape') {
+      const shape: PPTShapeElement = { ...raw };
+      if (shape.text) {
+        shape.text = {
+          ...shape.text,
+          align: shape.text.align ?? 'middle',
+        };
+      }
+
+      const isFullCanvasBackdrop = shape.width >= 940 && shape.height >= 510;
+      const isThinStrip = shape.height <= 10 || shape.width <= 10;
+      const isPill = shape.height >= 24 && shape.height <= 46 && shape.width >= 60;
+      const isContentCard = shape.width >= 140 && shape.height >= 64 && !isFullCanvasBackdrop;
+
+      if (!isFullCanvasBackdrop && isPlainSharpRectanglePath(shape.path)) {
+        if (isThinStrip) {
+          const r = Math.min(shape.width, shape.height) / 2;
+          const geom = buildRoundedRectGeometry(shape.width, shape.height, r);
+          shape.path = geom.path;
+          shape.viewBox = geom.viewBox;
+        } else if (isPill) {
+          const geom = buildRoundedRectGeometry(
+            shape.width,
+            shape.height,
+            Math.min(shape.height / 2, 22),
+          );
+          shape.path = geom.path;
+          shape.viewBox = geom.viewBox;
+        } else if (isContentCard) {
+          const geom = buildRoundedRectGeometry(shape.width, shape.height, 18);
+          shape.path = geom.path;
+          shape.viewBox = geom.viewBox;
+        } else if (shape.width >= 24 && shape.height >= 24) {
+          const geom = buildRoundedRectGeometry(shape.width, shape.height, 10);
+          shape.path = geom.path;
+          shape.viewBox = geom.viewBox;
+        }
+      }
+
+      // Inject subtle warm floating shadow & gentle border on flat unshadowed light cards
+      if (isContentCard && !shape.shadow) {
+        const lum = hexLuminance(shape.fill || '');
+        if (lum !== null && lum >= 0.86) {
+          shape.shadow = {
+            h: 0,
+            v: 6,
+            blur: 18,
+            color: 'rgba(150, 122, 96, 0.13)',
+          };
+          if (!shape.outline && lum >= 0.94) {
+            shape.outline = {
+              style: 'solid',
+              width: 1.5,
+              color: '#EFE3D6',
+            };
+          }
+        }
+      }
+
+      list.push(shape);
       continue;
     }
 
@@ -133,7 +243,6 @@ export function sanitizeSlideElements(
     const cx = el.left + el.width / 2;
     const cy = el.top + el.height / 2;
 
-    // Find closest small shape behind this badge text
     let matchedShape: PPTShapeElement | null = null;
     let bestDist = Infinity;
     for (let j = i - 1; j >= 0; j--) {
@@ -164,16 +273,23 @@ export function sanitizeSlideElements(
     }
   }
 
-  // 4b. Auto-widen compact pill badges so short labels (e.g. "问号问总数：加法") never wrap their last character
+  // 4b. Auto-widen compact pill badges so short labels never wrap their last character
   for (let i = 0; i < list.length; i++) {
     const el = list[i];
     if (el.type === 'shape' && el.text && el.height <= 46 && el.width >= 60 && el.width <= 320) {
       const plain = stripHtml(el.text.content);
       if (plain.length >= 2 && plain.length <= 18) {
         const fs = extractMaxFontSize(el.text.content);
-        const neededW = Math.ceil(plain.length * fs * 1.12 + 28);
+        const neededW = Math.ceil(plain.length * fs * 1.12 + 32);
         if (neededW > el.width && el.left + neededW <= SAFE_MAX_X) {
-          list[i] = { ...el, width: Math.min(neededW, 380) };
+          const nextW = Math.min(neededW, 380);
+          const geom = buildRoundedRectGeometry(nextW, el.height, Math.min(el.height / 2, 22));
+          list[i] = {
+            ...el,
+            width: nextW,
+            path: isPlainSharpRectanglePath(el.path) || el.viewBox[0] === Math.round(el.width * 10) / 10 ? geom.path : el.path,
+            viewBox: isPlainSharpRectanglePath(el.path) || el.viewBox[0] === Math.round(el.width * 10) / 10 ? geom.viewBox : el.viewBox,
+          };
         }
       }
       continue;
@@ -185,7 +301,6 @@ export function sanitizeSlideElements(
       const neededW = Math.ceil(plain.length * fs * 1.12 + 24);
       if (neededW <= el.width) continue;
 
-      // Check if sitting directly on a compact pill shape
       const cx = el.left + el.width / 2;
       const cy = el.top + el.height / 2;
       for (let j = i - 1; j >= 0; j--) {
@@ -200,7 +315,8 @@ export function sanitizeSlideElements(
         ) {
           const targetW = Math.min(Math.max(neededW, cand.width), 380);
           if (cand.left + targetW <= SAFE_MAX_X) {
-            list[j] = { ...cand, width: targetW };
+            const geom = buildRoundedRectGeometry(targetW, cand.height, Math.min(cand.height / 2, 22));
+            list[j] = { ...cand, width: targetW, path: geom.path, viewBox: geom.viewBox };
             list[i] = { ...el, left: cand.left, width: targetW, vAlign: 'middle' };
           }
           break;
@@ -251,14 +367,12 @@ export function sanitizeSlideElements(
       const aBottom = a.top + a.height;
       if (aBottom <= b.top + 2) continue;
 
-      // First try tightening `a.height` if it has excess empty slack
       const minA = estimateMinTextHeight(a);
       if (minA < a.height && a.top + minA <= b.top) {
         list[aIdx] = { ...a, height: Math.max(minA, b.top - a.top - 4) };
         continue;
       }
 
-      // Otherwise nudge `b` downward cleanly if canvas has room
       const desiredTop = a.top + Math.min(a.height, Math.max(minA, 38)) + 4;
       if (desiredTop > b.top && desiredTop + b.height <= SAFE_MAX_Y) {
         list[bIdx] = { ...b, top: desiredTop };
@@ -273,7 +387,6 @@ export function sanitizeSlideElements(
     const cx = el.left + el.width / 2;
     const cy = el.top + el.height / 2;
 
-    // Find the innermost enclosing background card shape behind `el`
     let cardIdx = -1;
     let cardArea = Infinity;
     for (let j = i - 1; j >= 0; j--) {
@@ -302,8 +415,40 @@ export function sanitizeSlideElements(
     if (effectiveBottom > cardBottom - 10) {
       const neededCardBottom = Math.min(SAFE_MAX_Y, effectiveBottom + 14);
       if (neededCardBottom > cardBottom) {
-        list[cardIdx] = { ...card, height: neededCardBottom - card.top };
+        const nextH = neededCardBottom - card.top;
+        const geom = buildRoundedRectGeometry(card.width, nextH, 18);
+        list[cardIdx] = {
+          ...card,
+          height: nextH,
+          path: card.viewBox[1] === Math.round(card.height * 10) / 10 ? geom.path : card.path,
+          viewBox: card.viewBox[1] === Math.round(card.height * 10) / 10 ? geom.viewBox : card.viewBox,
+        };
       }
+    }
+  }
+
+  // 8. Guard stickers against heavily overlapping body text boxes (nudge left/right if safe)
+  for (let i = 0; i < list.length; i++) {
+    const el = list[i];
+    if (el.type !== 'image' || !(el.src || '').startsWith('/stickers/')) continue;
+    const stickerArea = el.width * el.height;
+    if (stickerArea <= 0) continue;
+
+    for (let j = 0; j < list.length; j++) {
+      const txt = list[j];
+      if (txt.type !== 'text') continue;
+      const overlap = boxesOverlapArea(el, txt);
+      if (overlap / stickerArea < 0.25) continue;
+
+      // Try nudging sticker cleanly to the left or right of the text box
+      const tryLeft = txt.left - el.width - 12;
+      const tryRight = txt.left + txt.width + 12;
+      if (tryLeft >= SAFE_MIN_X) {
+        list[i] = { ...el, left: tryLeft };
+      } else if (tryRight + el.width <= SAFE_MAX_X) {
+        list[i] = { ...el, left: tryRight };
+      }
+      break;
     }
   }
 

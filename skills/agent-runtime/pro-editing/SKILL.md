@@ -27,6 +27,12 @@ any edit:
 4. If a read says the course is still being generated, it is read-only until
    generation completes: do not offer to edit it or to generate its remaining
    pages (the generation is already producing them) — tell the user to wait.
+5. **Restyling / making slides cuter ("换可爱风 / 奶油童趣风 / 别这么生硬")**:
+   - Follow the K12 Warm Storybook & Cream Journal system in `stage-design` & `slide-craft`:
+     - Replace sharp `M 0 0 L 1 0 L 1 1 L 0 1 Z` card paths with true-aspect-ratio rounded rects (`viewBox: [width, height]`, `r=18–20` for elementary, `16` for middle, `12` for high school), soft warm `shadow`, and pastel `outline` (`solid` or `dashed`).
+     - Apply age-matched bundled fonts (`ZCOOL KuaiLe` + `LXGW WenKai` for elementary; `LXGW WenKai` + `Noto Sans SC` for middle school).
+     - Replace stiff flat tip bars with rounded speech bubbles paired with verified cute stickers (`/stickers/xiaosi-tip.svg`, `/stickers/xiaosi-think.svg`, `/stickers/lightbulb.svg`, `/stickers/pencil.svg`, etc., `fixedRatio: true`).
+     - Keep all teaching text, formulas, and verbatim teacher scripts intact unless asked to rewrite them.
 
 ## Read before every change
 
