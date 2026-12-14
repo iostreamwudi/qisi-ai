@@ -685,6 +685,7 @@ export function ProLaunchPanel({
             value={selectedTextbook}
             onChange={setSelectedTextbook}
             disabled={submitting}
+            promptText={prompt}
             defaultStage={
               (inferStageFromSubjectOrGrade(
                 teacherProfile.subject,

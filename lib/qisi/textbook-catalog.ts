@@ -596,6 +596,97 @@ export function getVolumeNodesForTextbook(
   return volNames.map((v) => ({ volume: v, gradeHint: '', units: [] }));
 }
 
+export function normalizeBaseSubject(subject?: string | null): string {
+  const s = (subject ?? '').trim();
+  if (!s) return '';
+  return s.replace(/^(?:小学|初中|高中)/, '').trim();
+}
+
+/**
+ * Checks whether a requested (stage, subject) strictly matches a saved profile/preset.
+ * Prevents an Elementary Grade 1 Math profile from ever leaking into a High School Math
+ * lesson plan or Agent prompt!
+ */
+export function doesStageAndSubjectMatch(params: {
+  requestedSubject?: string | null;
+  requestedGrade?: string | null;
+  profileSubject?: string | null;
+  profileGrade?: string | null;
+}): boolean {
+  const reqBase = normalizeBaseSubject(params.requestedSubject);
+  const profBase = normalizeBaseSubject(params.profileSubject);
+  if (!reqBase || !profBase) return false;
+  const subjectMatches =
+    reqBase === profBase || reqBase.includes(profBase) || profBase.includes(reqBase);
+  if (!subjectMatches) return false;
+
+  const reqStage = inferStageFromSubjectOrGrade(
+    params.requestedSubject ?? undefined,
+    params.requestedGrade ?? undefined,
+  );
+  const profStage = inferStageFromSubjectOrGrade(
+    params.profileSubject ?? undefined,
+    params.profileGrade ?? undefined,
+  );
+  if (reqStage && profStage && reqStage !== profStage) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Lightweight client/server heuristic that infers K12 stage & subject from a
+ * free-form teacher prompt (e.g. "高中数学 三角函数" -> { stage: "高中", subject: "高中数学" }).
+ */
+export function inferStageAndSubjectFromPrompt(promptText?: string | null): {
+  stage: K12Stage | null;
+  subject: string | null;
+} {
+  const text = (promptText ?? '').trim();
+  if (!text) return { stage: null, subject: null };
+
+  let stage: K12Stage | null = null;
+  if (/(?:高中|高一|高二|高三|高考|必修[一二三123]|选择性必修|选修|导数|圆锥曲线|三角函数|数列|复数|向量|电磁感应|动量守恒|有机化学)/.test(text)) {
+    stage = '高中';
+  } else if (/(?:初中|初一|初二|初三|七年级|八年级|九年级|中考|勾股定理|二次函数|浮力|压强|欧姆定律|阿基米德|酸碱盐)/.test(text)) {
+    stage = '初中';
+  } else if (/(?:小学|一年级|二年级|三年级|四年级|五年级|六年级|看图列式|以内加减|乘法口诀|拼音|识字)/.test(text)) {
+    stage = '小学';
+  }
+
+  const baseSubjectKeywords: Array<[string, RegExp]> = [
+    ['数学', /数学|函数|几何|方程|三角|数列|导数|圆锥|加减|乘除|分数|小数|概率|统计|向量|不等式/],
+    ['物理', /物理|力学|电学|压强|浮力|欧姆|牛顿|受力|电路|光学|声学|电磁|动量|能量/],
+    ['化学', /化学|元素|反应|氧化|还原|酸碱|二氧化碳|氧气|分子|原子|离子|溶液|有机/],
+    ['语文', /语文|古诗|文言文|作文|阅读|散文|小说|识字|拼音|草船借箭|背影|岳阳楼/],
+    ['英语', /英语|英文|English|单词|语法|时态|阅读理解|听力|口语/i],
+    ['生物', /生物|细胞|遗传|基因|光合作用|呼吸作用|生态|神经调节/],
+    ['地理', /地理|地图|气候|地形|洋流|板块|经纬|人口|城市化|中国地理|世界地理/],
+    ['历史', /历史|朝代|战争|改革|洋务|辛亥|文艺复兴|工业革命|商鞅|汉唐/],
+    ['政治', /政治|思想政治|哲学|经济生活|宪法|法治/],
+    ['道德与法治', /道德与法治|道法|品德/],
+    ['科学', /科学|实验探究|自然/],
+  ];
+
+  let baseSub: string | null = null;
+  for (const [sub, re] of baseSubjectKeywords) {
+    if (re.test(text)) {
+      baseSub = sub;
+      break;
+    }
+  }
+
+  if (!baseSub) return { stage, subject: null };
+  const resolvedStage: K12Stage = stage ?? '初中';
+  const candidates = SUBJECTS_BY_STAGE[resolvedStage];
+  const matched =
+    candidates.find((c) => normalizeBaseSubject(c) === baseSub) ??
+    candidates.find((c) => c.includes(baseSub)) ??
+    null;
+
+  return { stage, subject: matched };
+}
+
 export function normalizeTextbookVersion(version?: string | null): string {
   const clean = (version ?? '').trim();
   return clean || UNIVERSAL_TEXTBOOK;

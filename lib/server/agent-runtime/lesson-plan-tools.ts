@@ -25,6 +25,7 @@ import {
 import { getTeacherProfile, rememberTeacherTextbook } from '@/lib/qisi/teacher-profile-db';
 import { formatTeacherProfilePromptBlock } from '@/lib/qisi/teacher-profile-types';
 import {
+  doesStageAndSubjectMatch,
   formatTextbookFullLabel,
   normalizeTextbookVersion,
   UNIVERSAL_TEXTBOOK,
@@ -48,7 +49,7 @@ export const LESSON_PLAN_TOOLS_PROMPT = `## 我的教案与 K12 教材版本规�
 1. **何时必须先用 \`ask_user\` 追问教材版本**：
    - 当教师要求**生成新教案**或**生成新课件**，且属于 **K12 学科课程（小学/初中/高中）**，同时满足以下全部条件时，**必须在调用 \`create_lesson_plan\` 或 \`create_stage\` 之前先调用 \`ask_user\` 确认教材**：
      a) 本次输入中未指明教材版本（也不含 \`【指定教材：...】\` 标签）；
-     b) 教师的「备课档案」里尚未配置该学科的默认教材版本（档案优先免打扰：若档案已有匹配教材则**直接静默沿用**，无需追问，仅在回复中注明“已按您的备课档案采用 XX 版”）；
+     b) 教师的「备课档案」（含全部已保存预设）里尚未配置**同时匹配本次学段（小学/初中/高中）与学科**的默认教材版本（严格双匹配：例如档案是小学一年级数学、但本次提问是高中数学时，属于未命中，必须彻底忽略小学档案，按高中数学正常用 \`ask_user\` 确认人教A版/人教B版/北师大版等；只有学段+学科双命中时才静默沿用档案）；
      c) 本次未上传教材 PDF / 讲义图片附件；
      d) 非纯通用型/非学科课程（班会课、心理课、安全教育、通用写作方法等不追问）；
      e) 本轮对话中此前尚未确认过该课题的教材版本（确认过一次后，后续改教案或转课件不再重复问）。
@@ -515,18 +516,44 @@ export function buildLessonPlanTools(ownerId: string, sessionId: string): AgentT
       }
 
       const profile = await getTeacherProfile(ownerId);
-      const profileBlock = formatTeacherProfilePromptBlock(profile);
       const subject = params.subject?.trim() || profile.subject || '通用学科';
       const gradeLevel = params.gradeLevel?.trim() || profile.gradeLevel || '高中';
       const durationMins =
         params.durationMins && Number.isFinite(params.durationMins) ? params.durationMins : 45;
 
+      // Strict stage + subject match guard: NEVER let an Elementary Grade 1 profile bleed
+      // its textbookVersion/textbookVolume/classProfile into a High School or Middle School lesson!
+      const activeProfileMatches = doesStageAndSubjectMatch({
+        requestedSubject: subject,
+        requestedGrade: gradeLevel,
+        profileSubject: profile.subject,
+        profileGrade: profile.gradeLevel,
+      });
+      const matchedPreset = activeProfileMatches
+        ? null
+        : (profile.presets ?? []).find((p) =>
+            doesStageAndSubjectMatch({
+              requestedSubject: subject,
+              requestedGrade: gradeLevel,
+              profileSubject: p.subject,
+              profileGrade: p.gradeLevel,
+            }),
+          ) ?? null;
+
+      const fallbackVersion = activeProfileMatches
+        ? profile.textbookVersion
+        : matchedPreset?.textbookVersion || '';
+      const fallbackVolume = activeProfileMatches
+        ? profile.textbookVolume
+        : matchedPreset?.textbookVolume || '';
+
       const explicitVersion = params.textbookVersion?.trim() || '';
-      const textbookVersion = normalizeTextbookVersion(explicitVersion || profile.textbookVersion);
+      const textbookVersion = normalizeTextbookVersion(explicitVersion || fallbackVersion);
       const textbookVolume =
-        params.textbookVolume?.trim() || (!explicitVersion ? profile.textbookVolume?.trim() || '' : '');
+        params.textbookVolume?.trim() || (!explicitVersion ? fallbackVolume?.trim() || '' : '');
       const textbookChapter = params.textbookChapter?.trim() || '';
 
+      const profileBlock = activeProfileMatches ? formatTeacherProfilePromptBlock(profile) : '';
       const mergedNotes = [params.notes?.trim(), profileBlock].filter(Boolean).join('\n\n');
 
       const generated = await generateLessonPlanWithArk({

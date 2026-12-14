@@ -7,6 +7,7 @@ import {
   formatTextbookShortBadge,
   getEditionsForSubject,
   getVolumeNodesForTextbook,
+  inferStageAndSubjectFromPrompt,
   inferStageFromSubjectOrGrade,
   K12_STAGES,
   SUBJECTS_BY_STAGE,
@@ -226,6 +227,7 @@ export function TextbookComposerChip({
   value,
   onChange,
   disabled = false,
+  promptText,
   defaultStage,
   defaultSubject,
   defaultVersion,
@@ -235,6 +237,7 @@ export function TextbookComposerChip({
   readonly value: ComposerTextbookChoice | null;
   readonly onChange: (next: ComposerTextbookChoice | null) => void;
   readonly disabled?: boolean;
+  readonly promptText?: string;
   readonly defaultStage?: K12Stage;
   readonly defaultSubject?: string;
   readonly defaultVersion?: string;
@@ -248,6 +251,8 @@ export function TextbookComposerChip({
   const [volume, setVolume] = useState(defaultVolume || '');
   const [chapter, setChapter] = useState('');
 
+  const promptInferred = useMemo(() => inferStageAndSubjectFromPrompt(promptText), [promptText]);
+
   useEffect(() => {
     if (!open) return;
     if (value) {
@@ -256,6 +261,19 @@ export function TextbookComposerChip({
       setVersion(value.textbookVersion);
       setVolume(value.textbookVolume);
       setChapter(value.textbookChapter);
+    } else if (promptInferred.stage || promptInferred.subject) {
+      // Prompt takes priority over saved profile when teacher types another stage/subject (e.g. 高中数学)
+      const nextStage = promptInferred.stage || defaultStage || '初中';
+      const nextSub =
+        promptInferred.subject ||
+        (defaultStage === nextStage && defaultSubject ? defaultSubject : SUBJECTS_BY_STAGE[nextStage][0]);
+      const matchesProfile =
+        defaultStage === nextStage && (!defaultSubject || defaultSubject === nextSub);
+      setStage(nextStage);
+      setSubject(nextSub);
+      setVersion(matchesProfile ? defaultVersion || '' : '');
+      setVolume(matchesProfile ? defaultVolume || '' : '');
+      setChapter('');
     } else {
       const inferred = defaultStage || inferStageFromSubjectOrGrade(defaultSubject, '') || '初中';
       setStage(inferred as K12Stage);
@@ -264,7 +282,7 @@ export function TextbookComposerChip({
       setVolume(defaultVolume || '');
       setChapter('');
     }
-  }, [open, value, defaultStage, defaultSubject, defaultVersion, defaultVolume]);
+  }, [open, value, promptInferred, defaultStage, defaultSubject, defaultVersion, defaultVolume]);
 
   const editions = useMemo(() => [...getEditionsForSubject(subject, stage), UNIVERSAL_TEXTBOOK], [subject, stage]);
   const volumeNodes = useMemo(
@@ -281,9 +299,7 @@ export function TextbookComposerChip({
         textbookVersion: value.textbookVersion,
         textbookVolume: value.textbookVolume,
       })
-    : defaultVersion
-      ? `默认：${formatTextbookShortBadge({ textbookVersion: defaultVersion, textbookVolume: defaultVolume })}`
-      : '选教材';
+    : '教材·自动';
 
   const handleConfirm = () => {
     const cleanVer = version.trim() || UNIVERSAL_TEXTBOOK;
@@ -306,7 +322,11 @@ export function TextbookComposerChip({
           data-testid="pro-launch-textbook-btn"
           disabled={disabled}
           onClick={() => setOpen(true)}
-          title="选择本次备课/做课件使用的 K12 教材版本、册次与章节目录"
+          title={
+            value
+              ? `已锁定本次教材：${chipLabel}（点击更换或清除回自动识别）`
+              : '教材·自动：AI 将根据您输入的年级、学科与课题自动判断或询问对应新版教材；点击可提前锁定指定版本与章节'
+          }
           className={cn(
             'inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[12px] font-medium transition-colors disabled:opacity-50',
             value
@@ -514,7 +534,7 @@ export function TextbookComposerChip({
                     }}
                     className="h-8 rounded-lg border border-border px-2.5 text-[12px] text-muted-foreground hover:bg-muted"
                   >
-                    恢复默认
+                    恢复自动识别
                   </button>
                 ) : null}
                 {chapter && onPickChapterFillPrompt ? (
