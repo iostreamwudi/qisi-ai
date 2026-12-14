@@ -113,7 +113,13 @@ export async function generateSeedreamIllustration(
     };
     const first = payload?.data?.[0];
     if (first?.b64_json && first.b64_json.length > 200) {
-      return `data:image/png;base64,${first.b64_json}`;
+      const b64 = first.b64_json;
+      const mime = b64.startsWith('/9j/')
+        ? 'image/jpeg'
+        : b64.startsWith('UklGR')
+          ? 'image/webp'
+          : 'image/png';
+      return `data:${mime};base64,${b64}`;
     }
     if (first?.url && /^https?:\/\//i.test(first.url)) {
       return first.url;
