@@ -814,7 +814,28 @@ async function generateSlideContent(
       `Return the full updated slide content in the same schema.`;
   }
 
-  const response = await aiCall(prompts.system, userPrompt, visionImages);
+  const qisiK12BlueprintRules = `\n\n## Qisi AI K12 黄金版式与视觉铁律（必须严格遵守）
+- **10 套教学黄金版式轮换（严禁连续两页撞版）**：在以下骨架间按教学环节轮换：
+  1. 情境封面页（左上教材版本徽章 + 左侧主副标题 + 右侧贴纸/视觉留白）
+  2. 核心概念双栏卡（55/45 双圆角卡：左定义条件 + 右生活类比）
+  3. 三阶探秘阶梯卡（3 等宽圆角卡 + 顶部居中正圆序号 1/2/3）
+  4. 左图右解 60/40 分栏（左 520px 视觉区 + 右 3 张紧凑要点卡）
+  5. 易错迷思红绿对比卡（左❌误区 + 中 VS 徽章 + 右✅科学正解）
+  6. 典例精讲与分步揭示页（上通栏题干 + 左下思路点拨 + 右下规范解答，解答文本框 id 必须以 qisi-reveal-1 开头以支持全屏点击揭示）
+  7. 实验探究四宫格（猜想 / 器材与控制变量 / 现象 / 结论误差）
+  8. 公式推导拆解板（中上居中大公式板 + 下方 3 张符号/单位/边界卡）
+  9. 时间轴/因果链演化（横向 4 节点卡片）
+  10. 课堂小结与分层闯关页（左板书知识树 + 右基础/进阶两张分层作业卡）
+- **小/初/高强视觉分化**：
+  - 小学：大圆角（18-20px）、超大字号（标题 34-38px、正文 ≥20px）、每页 ≤45 字、多生活类比、留白 ≥40%。
+  - 初中：轻盈手账圆角（14-16px）、正文 17-19px、重易错对比与实验控制变量。
+  - 高中：克制微圆角（10-12px）、严谨逻辑与公式推导板、正文 16-18px、留足演算空间。
+- **严禁出错铁律**：
+  - 严禁用 ASCII 字符 \`{\` \`}\` 或空格手拼大括号/数轴/电路/受力图。
+  - **地图合规红线**：严禁自由手绘中国地图轮廓！涉及中国地图请留白视觉框并提示老师点击右上角「教具/地图」一键插入内置标准中国地图。
+  - 序号圆形徽章文字必须严格居中，所有文本留足余量绝不溢出裁剪。`;
+
+  const response = await aiCall(`${prompts.system}${qisiK12BlueprintRules}`, userPrompt, visionImages);
   const generatedData = parseJsonResponse<GeneratedSlideData>(response);
 
   if (!generatedData || !generatedData.elements || !Array.isArray(generatedData.elements)) {

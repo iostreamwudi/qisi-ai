@@ -28,6 +28,7 @@ export type {
   SlideContentPromptOptions,
 } from './scene-prompts.js';
 export { buildCompleteScene } from './scene-builder.js';
+export { sanitizeSlideElements } from './slide-layout-sanitizer.js';
 export type { BuildCompleteSceneOptions } from './scene-builder.js';
 export {
   DEFAULT_MAX_DELAY_MS,

@@ -51,6 +51,8 @@ import { cn } from '@/lib/utils';
 import type { StageMode } from '@/lib/types/stage';
 import { ClassroomModeSwitch } from '@/components/workbench/ClassroomModeSwitch';
 import { StageThemeSwitcher } from '@/components/qisi/SlideStyleControls';
+import { SlideProductionToolbar } from '@/components/qisi/SlideProductionToolbar';
+import { exportSlidesToHdPdf } from '@/lib/qisi/export-slides-pdf';
 
 interface ExportMenuItemProps {
   readonly icon: ReactNode;
@@ -257,6 +259,32 @@ export function HeaderControls({
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={8} className="min-w-[260px]">
+        <ExportMenuItem
+          disabled={!canExport}
+          onSelect={() => {
+            const st = useStageStore.getState();
+            const toastId = toast.loading('正在以 2 倍高清防错位模式渲染 PDF…');
+            void exportSlidesToHdPdf(st.stage?.name ?? '备课课件', st.scenes)
+              .then(({ pageCount }) => {
+                void fetch('/api/telemetry', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ event: 'slides_exported_hd_pdf', payload: { pageCount } }),
+                }).catch(() => {});
+                toast.success(`已导出高清防错位 PDF（共 ${pageCount} 页 · 1920×1080 零跑版）`, {
+                  id: toastId,
+                });
+              })
+              .catch((err) => {
+                toast.error(err instanceof Error ? err.message : '导出高清 PDF 失败', {
+                  id: toastId,
+                });
+              });
+          }}
+          icon={<FileDown className="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />}
+          label="导出高清防错位 PDF (.pdf)"
+          description="2 倍全高清锁定字体与贴纸/地图排版，教室电脑绝不跑版"
+        />
         <ExportMenuItem
           disabled={!canExport}
           onSelect={() => {
@@ -565,6 +593,7 @@ export function HeaderControls({
         </Link>
       ) : null}
       {showCourseActions && isOwner ? <StageThemeSwitcher compact={compact} /> : null}
+      {showCourseActions ? <SlideProductionToolbar compact={compact} /> : null}
       {workbenchControls ? exportMenu : null}
       {workbenchCluster}
       {onToggleEditMode && !workbenchControls && (

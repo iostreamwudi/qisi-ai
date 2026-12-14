@@ -53,6 +53,7 @@ import {
   type MediaTaskState,
 } from '@/lib/media/resolve-media-ref';
 import { lookupMediaTask, resolveVideoMediaForElement } from '@/lib/media/media-task-resolution';
+import { injectPptxRevealAnimations } from '@/lib/qisi/pptx-reveal-animations';
 
 const log = createLogger('ExportPPTX');
 
@@ -1517,7 +1518,7 @@ export function useExportPPTX({ classroomOrigin }: UseExportPPTXOptions = {}) {
             classroomUrl: getClassroomUrl(),
             includePlaceholders,
           });
-          const blob = await buildPptxBlob(
+          const rawBlob = await buildPptxBlob(
             slides,
             slideScenes,
             viewportRatio,
@@ -1527,6 +1528,10 @@ export function useExportPPTX({ classroomOrigin }: UseExportPPTXOptions = {}) {
             stage?.id,
             deck,
           );
+          const deckSlides = deck.map((entry) =>
+            entry.kind === 'slide' ? (slides[entry.slideIndex] ?? null) : null,
+          );
+          const blob = await injectPptxRevealAnimations(rawBlob, deckSlides);
           saveAs(blob, `${fileName}.pptx`);
           toast.success(t('export.exportSuccess'));
         },

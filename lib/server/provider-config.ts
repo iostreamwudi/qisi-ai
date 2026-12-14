@@ -894,7 +894,10 @@ export function resolveServerWebSearchProviderId(preferredProviderId?: string): 
  * concurrency quotas, where a bursty default would surface as 429s.
  */
 export function getParallelSceneConcurrency(): number {
-  const raw = Number.parseInt(process.env.PARALLEL_SCENE_CONCURRENCY ?? '', 10);
+  const rawEnv = process.env.PARALLEL_SCENE_CONCURRENCY?.trim();
+  // Default to 3x parallel slide generation for production speed; set PARALLEL_SCENE_CONCURRENCY=0 to opt out.
+  if (!rawEnv) return 3;
+  const raw = Number.parseInt(rawEnv, 10);
   if (!Number.isFinite(raw) || raw <= 0) return 0;
   return Math.min(raw, 10);
 }
