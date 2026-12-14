@@ -19,9 +19,7 @@ import type { CourseMentionSource } from '@/lib/workbench/course-mention';
 import type { MaterialSeed } from '@/components/workbench/compose-extras';
 import type { LessonPlanRecord } from '@/lib/qisi/lesson-prep-types';
 import { cn } from '@/lib/utils/cn';
-import { BookMarked } from 'lucide-react';
-import { TeacherProfileDialog, useTeacherProfile } from '@/components/qisi/TeacherProfileDialog';
-import { AccountSyncButton } from '@/components/qisi/AccountAuthDialog';
+import { useTeacherProfile } from '@/components/qisi/TeacherProfileDialog';
 import { TextbookInlinePicker, type TextbookValue } from '@/components/qisi/TextbookSelector';
 
 const CLASSROOM_PRESETS = [
@@ -87,13 +85,7 @@ export function WorkspaceHome({
   const { homeSection } = useWorkbenchShellExtensions();
 
   const [mode, setMode] = useState<HomeStudioMode>('classroom');
-  const [profileOpen, setProfileOpen] = useState(false);
-  const {
-    profile: teacherProfile,
-    setProfile: setTeacherProfile,
-    summary: profileSummary,
-    switchPreset,
-  } = useTeacherProfile();
+  const { profile: teacherProfile } = useTeacherProfile();
   const [localPromptSeed, setLocalPromptSeed] = useState<PromptSeed | null>(null);
   const seedKeyRef = useRef(1);
 
@@ -209,48 +201,7 @@ export function WorkspaceHome({
               <span className="text-[13px] font-semibold tracking-wide text-[#0e7490] dark:text-cyan-400">
                 {brand.productName} · 教学创作台
               </span>
-              <button
-                type="button"
-                data-testid="qisi-teacher-profile-btn"
-                onClick={() => setProfileOpen(true)}
-                className="ml-2 inline-flex items-center gap-1.5 rounded-full border border-[#0e7490]/25 bg-[#0e7490]/[0.06] px-2.5 py-0.5 text-[11.5px] font-medium text-[#0e7490] transition-colors hover:bg-[#0e7490]/12 dark:text-cyan-300"
-                title="设置与切换多套常任学科、教材版本与班情，全站自动带入"
-              >
-                <BookMarked className="size-3" />
-                <span>{profileSummary ? `备课档案：${profileSummary}` : '设置备课档案'}</span>
-              </button>
-              <AccountSyncButton />
-              {teacherProfile.presets && teacherProfile.presets.length > 1 ? (
-                <div className="flex flex-wrap items-center gap-1">
-                  {teacherProfile.presets.map((preset) => {
-                    const active = preset.id === teacherProfile.activePresetId;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => {
-                          if (!active) void switchPreset(preset.id);
-                        }}
-                        className={cn(
-                          'rounded-full border px-2 py-0.5 text-[11px] transition-colors',
-                          active
-                            ? 'border-[#0e7490] bg-[#0e7490] font-medium text-white'
-                            : 'border-border/70 bg-background text-muted-foreground hover:border-[#0e7490]/45 hover:text-foreground',
-                        )}
-                      >
-                        {preset.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : null}
             </div>
-            <TeacherProfileDialog
-              open={profileOpen}
-              onOpenChange={setProfileOpen}
-              profile={teacherProfile}
-              onSaved={setTeacherProfile}
-            />
             <h1 className="text-[26px] font-semibold tracking-tight text-foreground sm:text-[29px]">
               今天准备打磨哪一节精品好课？
             </h1>

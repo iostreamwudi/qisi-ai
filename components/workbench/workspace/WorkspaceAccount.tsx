@@ -18,12 +18,16 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
+  BookMarked,
   Check,
   ChevronDown,
   ChevronsUpDown,
+  Cloud,
+  CloudCheck,
   Compass,
   Info,
   Languages,
+  Layers,
   LogIn,
   LogOut,
   Monitor,
@@ -34,6 +38,9 @@ import {
   SunMedium,
   SquareArrowOutUpRight,
 } from 'lucide-react';
+import { AccountAuthDialog, useQisiAccount, type ClientAccount } from '@/components/qisi/AccountAuthDialog';
+import { TeacherProfileDialog, useTeacherProfile } from '@/components/qisi/TeacherProfileDialog';
+import type { TeacherProfile } from '@/lib/qisi/teacher-profile-types';
 import { useI18n } from '@/lib/hooks/use-i18n';
 import { useTheme } from '@/lib/hooks/use-theme';
 import { supportedLocales } from '@/lib/i18n';
@@ -127,9 +134,25 @@ export function WorkspaceAccountBlock({
   const { t } = useI18n();
   const extensions = useWorkbenchShellExtensions();
   const account = useAccountIdentity();
+  const { account: qisiAccount, setAccount: setQisiAccount, logout: qisiLogout } = useQisiAccount();
+  const {
+    profile: teacherProfile,
+    setProfile: setTeacherProfile,
+    summary: profileSummary,
+    switchPreset,
+  } = useTeacherProfile();
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [profileDialogOpen, setProfileDialogOpen] = useState(false);
   const signIn = extensions.identity?.signIn;
-  const badge = !!extensions.accountBadge;
+  const badge = !!extensions.accountBadge || !!qisiAccount;
+
+  const displayName = qisiAccount?.displayName || teacherProfile.displayName || account.name;
+  const subLabel = qisiAccount
+    ? profileSummary || '云端已同步'
+    : profileSummary
+      ? `${profileSummary} · 未登录`
+      : extensions.accountSummary || '登录 · 跨电脑同步';
 
   const menu = (trigger: ReactNode) => (
     <AccountMenu
@@ -139,6 +162,13 @@ export function WorkspaceAccountBlock({
       onOpenGuide={onOpenGuide}
       onOpenAbout={() => setAboutOpen(true)}
       profileEditable={account.editable}
+      qisiAccount={qisiAccount}
+      onOpenAuth={() => setAuthOpen(true)}
+      onQisiLogout={qisiLogout}
+      teacherProfile={teacherProfile}
+      profileSummary={profileSummary}
+      onOpenTeacherProfile={() => setProfileDialogOpen(true)}
+      onSwitchPreset={switchPreset}
     />
   );
 
@@ -199,10 +229,10 @@ export function WorkspaceAccountBlock({
         type="button"
         data-testid="workspace-account"
         aria-label={t('workspace.account.menu')}
-        title={account.name}
+        title={`${displayName}（${subLabel}）`}
         className="ws-account-mini"
       >
-        <AccountAvatar src={account.avatar} name={account.name} size={32} badge={badge} />
+        <AccountAvatar src={account.avatar} name={displayName} size={32} badge={badge} />
       </button>
     ) : (
       <button
@@ -211,14 +241,26 @@ export function WorkspaceAccountBlock({
         aria-label={t('workspace.account.menu')}
         className="ws-account"
       >
-        <AccountAvatar src={account.avatar} name={account.name} size={32} badge={badge} />
+        <AccountAvatar src={account.avatar} name={displayName} size={32} badge={badge} />
         <span className="flex min-w-0 flex-1 flex-col text-left">
-          <span className="ws-account-name truncate">{account.name}</span>
-          {extensions.accountSummary ? (
-            <span className="ws-account-sub truncate" data-testid="workspace-account-summary">
-              {extensions.accountSummary}
-            </span>
-          ) : null}
+          <span className="flex items-center gap-1.5">
+            <span className="ws-account-name truncate">{displayName}</span>
+            {qisiAccount ? (
+              <CloudCheck
+                className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                aria-hidden="true"
+              />
+            ) : null}
+          </span>
+          <span
+            className={cn(
+              'ws-account-sub truncate',
+              !qisiAccount && !profileSummary && 'text-[#0e7490] dark:text-cyan-400',
+            )}
+            data-testid="workspace-account-summary"
+          >
+            {subLabel}
+          </span>
         </span>
         <ChevronsUpDown className="size-3.5 shrink-0 opacity-50" aria-hidden="true" />
       </button>
@@ -230,6 +272,18 @@ export function WorkspaceAccountBlock({
     <>
       {block}
       <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen} />
+      <AccountAuthDialog
+        open={authOpen}
+        onOpenChange={setAuthOpen}
+        account={qisiAccount}
+        onAccountChange={setQisiAccount}
+      />
+      <TeacherProfileDialog
+        open={profileDialogOpen}
+        onOpenChange={setProfileDialogOpen}
+        profile={teacherProfile}
+        onSaved={setTeacherProfile}
+      />
     </>
   );
 }
@@ -241,6 +295,13 @@ function AccountMenu({
   onOpenGuide,
   onOpenAbout,
   profileEditable,
+  qisiAccount,
+  onOpenAuth,
+  onQisiLogout,
+  teacherProfile,
+  profileSummary,
+  onOpenTeacherProfile,
+  onSwitchPreset,
 }: {
   readonly trigger: ReactNode;
   readonly mini: boolean;
@@ -249,6 +310,13 @@ function AccountMenu({
   readonly onOpenAbout: () => void;
   /** The identity is the local profile, which the learner can edit here. */
   readonly profileEditable: boolean;
+  readonly qisiAccount: ClientAccount | null;
+  readonly onOpenAuth: () => void;
+  readonly onQisiLogout: () => Promise<void>;
+  readonly teacherProfile: TeacherProfile;
+  readonly profileSummary: string;
+  readonly onOpenTeacherProfile: () => void;
+  readonly onSwitchPreset: (presetId: string) => Promise<void>;
 }) {
   const { t, locale, setLocale } = useI18n();
   const { theme, setTheme } = useTheme();
@@ -438,6 +506,85 @@ function AccountMenu({
             </>
           ) : null}
 
+          {/* Qisi AI Cloud Account & Personal Teacher Profile */}
+          <DropdownMenuItem
+            {...HOLD_FOCUS}
+            data-testid="qisi-account-sync-btn"
+            onSelect={onOpenAuth}
+            className="ws-menu-item"
+          >
+            {qisiAccount ? (
+              <>
+                <CloudCheck className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">
+                  {qisiAccount.displayName}
+                  <span className="ml-1.5 text-[11px] font-normal text-emerald-600 dark:text-emerald-400">
+                    已同步
+                  </span>
+                </span>
+              </>
+            ) : (
+              <>
+                <Cloud className="size-4 text-[#0e7490] dark:text-cyan-400" aria-hidden="true" />
+                <span className="flex-1 font-medium text-[#0e7490] dark:text-cyan-300">
+                  登录 / 免费注册
+                </span>
+                <span className="text-[11px] text-muted-foreground">跨电脑同步</span>
+              </>
+            )}
+          </DropdownMenuItem>
+
+          <DropdownMenuItem
+            {...HOLD_FOCUS}
+            data-testid="qisi-teacher-profile-btn"
+            onSelect={onOpenTeacherProfile}
+            className="ws-menu-item"
+          >
+            <BookMarked className="size-4 text-[#0e7490] dark:text-cyan-400" aria-hidden="true" />
+            <span className="flex-1">个人备课档案</span>
+            <span className="max-w-[100px] truncate text-[11px] text-muted-foreground">
+              {profileSummary || '去设置'}
+            </span>
+          </DropdownMenuItem>
+
+          {teacherProfile.presets && teacherProfile.presets.length > 1 ? (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger
+                data-testid="qisi-preset-switcher"
+                className="ws-menu-item"
+              >
+                <Layers className="size-4" aria-hidden="true" />
+                <span className="flex-1">切换授课配置</span>
+                <span className="text-[11px] text-muted-foreground">
+                  {teacherProfile.presets.length} 套
+                </span>
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent
+                collisionPadding={8}
+                className="ws-scroll max-h-(--radix-dropdown-menu-content-available-height) min-w-[180px] overflow-y-auto"
+              >
+                {teacherProfile.presets.map((preset) => {
+                  const active = preset.id === teacherProfile.activePresetId;
+                  return (
+                    <DropdownMenuItem
+                      key={preset.id}
+                      {...HOLD_FOCUS}
+                      onSelect={() => {
+                        if (!active) void onSwitchPreset(preset.id);
+                      }}
+                      className="ws-menu-item"
+                    >
+                      <span className="flex-1 truncate">{preset.label}</span>
+                      {active ? <Check className="size-3.5 text-[#0e7490]" aria-hidden="true" /> : null}
+                    </DropdownMenuItem>
+                  );
+                })}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          ) : null}
+
+          <DropdownMenuSeparator />
+
           <DropdownMenuItem
             {...HOLD_FOCUS}
             data-testid="workspace-account-settings"
@@ -525,17 +672,23 @@ function AccountMenu({
             <span className="flex-1">{t('workspace.account.about')}</span>
           </DropdownMenuItem>
 
-          {onSignOut ? (
+          {onSignOut || qisiAccount ? (
             <>
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 {...HOLD_FOCUS}
                 data-testid="workspace-account-sign-out"
-                onSelect={onSignOut}
-                className="ws-menu-item"
+                onSelect={() => {
+                  if (qisiAccount) {
+                    void onQisiLogout();
+                  } else {
+                    onSignOut?.();
+                  }
+                }}
+                className="ws-menu-item text-destructive focus:text-destructive"
               >
                 <LogOut className="size-4" aria-hidden="true" />
-                <span className="flex-1">{t('workspace.account.signOut')}</span>
+                <span className="flex-1">{qisiAccount ? '退出云端账号' : t('workspace.account.signOut')}</span>
               </DropdownMenuItem>
             </>
           ) : null}
