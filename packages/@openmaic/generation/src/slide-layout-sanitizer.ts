@@ -23,6 +23,11 @@ import {
   resolveStickerReference,
 } from './slide-visual-themes.js';
 import { resolveQisiWidgetSpec } from './qisi-svg-widgets.js';
+import {
+  cleanStandaloneLatex,
+  hasUnrenderedRawLatexInHtml,
+  normalizeProseInlineMathHtml,
+} from './latex-sanitizer.js';
 
 const CANVAS_W = 1000;
 const CANVAS_H = 562.5;
@@ -532,6 +537,29 @@ export function sanitizeSlideElements(
     cleanedList.push(el);
   }
 
+  // Final deterministic Math & LaTeX pass across every text, shape label, table cell,
+  // and standalone latex element so raw `\frac` / `$...$` / control-char mangled TeX
+  // (`rac{2t}{1+t^2}`) NEVER reaches the slide canvas unrendered!
+  for (const el of cleanedList) {
+    if (el.type === 'text' && typeof el.content === 'string') {
+      el.content = normalizeProseInlineMathHtml(el.content);
+    } else if (el.type === 'shape' && el.text && typeof el.text.content === 'string') {
+      el.text = { ...el.text, content: normalizeProseInlineMathHtml(el.text.content) };
+    } else if (el.type === 'table' && Array.isArray(el.data)) {
+      el.data = el.data.map((row) =>
+        Array.isArray(row)
+          ? row.map((cell) =>
+              cell && typeof cell.text === 'string'
+                ? { ...cell, text: normalizeProseInlineMathHtml(cell.text) }
+                : cell,
+            )
+          : row,
+      );
+    } else if (el.type === 'latex' && typeof el.latex === 'string') {
+      el.latex = cleanStandaloneLatex(el.latex);
+    }
+  }
+
   return cleanedList as unknown as GeneratedSlideData['elements'];
 }
 
@@ -598,5 +626,26 @@ export function detectSlideIntegrityIssues(rawElements: GeneratedSlideData['elem
   if (blankCardCount > 0 && issues.length === 0) {
     issues.push(`blank_cards_${blankCardCount}`);
   }
+
+  // Math & LaTeX Integrity Gate: catch broken KaTeX snapshots or unrendered raw LaTeX
+  for (let i = 0; i < list.length; i++) {
+    const el = list[i];
+    if (el.type === 'latex') {
+      const html = typeof el.html === 'string' ? el.html : '';
+      const src = typeof el.latex === 'string' ? el.latex.trim() : '';
+      if (!src || html.includes('katex-error')) {
+        issues.push(`broken_latex_${el.id || i}`);
+      }
+    } else if (el.type === 'text' && typeof el.content === 'string') {
+      if (hasUnrenderedRawLatexInHtml(el.content)) {
+        issues.push(`unrendered_latex_text_${el.id || i}`);
+      }
+    } else if (el.type === 'shape' && el.text && typeof el.text.content === 'string') {
+      if (hasUnrenderedRawLatexInHtml(el.text.content)) {
+        issues.push(`unrendered_latex_shape_${el.id || i}`);
+      }
+    }
+  }
+
   return issues;
 }

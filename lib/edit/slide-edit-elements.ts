@@ -1,5 +1,6 @@
 import katex from 'katex';
 import { safeKatexOptions } from '@openmaic/dsl';
+import { cleanStandaloneLatex } from '@openmaic/generation/browser';
 import type {
   ChartType,
   PPTChartElement,
@@ -153,17 +154,38 @@ export function createDefaultLatexElement(id: string, result: LatexEditorResult)
  * rather than persist a stale one.
  */
 export function renderLatexElementHtml(latex: string): string | null {
+  const cleaned = cleanStandaloneLatex(latex);
+  if (!cleaned) return null;
+  const strictOpts = safeKatexOptions({
+    throwOnError: true,
+    displayMode: true,
+    output: 'html',
+  });
   try {
-    return katex.renderToString(
-      latex,
-      safeKatexOptions({
-        throwOnError: false,
-        displayMode: true,
-        output: 'html',
-      }),
-    );
+    return katex.renderToString(cleaned, strictOpts);
   } catch {
-    return null;
+    const rescued = cleaned
+      .replace(/，/g, ', ')
+      .replace(/；/g, '; ')
+      .replace(/（/g, '(')
+      .replace(/）/g, ')')
+      .replace(/(?<!\\)%/g, '\\%');
+    try {
+      return katex.renderToString(rescued, strictOpts);
+    } catch {
+      try {
+        return katex.renderToString(
+          rescued,
+          safeKatexOptions({
+            throwOnError: false,
+            displayMode: true,
+            output: 'html',
+          }),
+        );
+      } catch {
+        return null;
+      }
+    }
   }
 }
 

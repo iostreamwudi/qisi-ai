@@ -17,6 +17,7 @@ import {
 import temml from 'temml';
 import { mml2omml } from 'mathml2omml';
 import { saveAs } from 'file-saver';
+import { cleanStandaloneLatex, repairCorruptedLatex } from '@openmaic/generation/browser';
 import type { CalloutTone, LessonCustomBlock, LessonPlanRecord } from './lesson-prep-types';
 import { normalizeTextbookVersion } from './textbook-catalog';
 import type { SchoolDocxTemplate, WordExportTemplateId } from './k12-production-specs';
@@ -59,7 +60,7 @@ function cleanMathFallback(text: string): string {
 
 function latexToWordOmmlNode(latex: string): ParagraphChild | null {
   try {
-    const trimmed = latex.trim();
+    const trimmed = cleanStandaloneLatex(latex);
     if (!trimmed) return null;
     const rawMml = temml.renderToString(trimmed, { displayMode: false, xml: true });
     const cleanMml = rawMml.replace(/<\/?mpadded[^>]*>/g, '');
@@ -83,7 +84,7 @@ function buildMathAwareRuns(
   const color = style.color ?? INK;
   const bold = style.bold ?? false;
   const out: ParagraphChild[] = [];
-  const lines = (rawText || '').split('\n');
+  const lines = repairCorruptedLatex(rawText || '').split('\n');
 
   lines.forEach((line, lineIdx) => {
     if (lineIdx > 0) {

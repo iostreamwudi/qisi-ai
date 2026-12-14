@@ -1,5 +1,6 @@
 import temml from 'temml';
 import { safeKatexOptions } from '@openmaic/dsl';
+import { cleanStandaloneLatex } from '@openmaic/generation/browser';
 import { mml2omml } from 'mathml2omml';
 import { createLogger } from '@/lib/logger';
 
@@ -79,7 +80,9 @@ function postProcessOmml(omml: string, szHundredths?: number): string {
  */
 export function latexToOmml(latex: string, fontSize?: number): string | null {
   try {
-    const mathml = temml.renderToString(latex, safeKatexOptions());
+    const cleanedLatex = cleanStandaloneLatex(latex);
+    if (!cleanedLatex) return null;
+    const mathml = temml.renderToString(cleanedLatex, safeKatexOptions());
     const cleaned = stripUnsupportedMathML(mathml);
     const omml = String(mml2omml(cleaned));
     const szHundredths = fontSize ? Math.round(fontSize * 100) : undefined;

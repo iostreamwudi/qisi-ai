@@ -10,6 +10,14 @@ export {
 export type { GenerationRetryEvent, GenerationRetryOptions } from './generation-retry.js';
 export { changeOutlineType } from './outline-type.js';
 export { parseJsonResponse } from './json-repair.js';
+export {
+  cleanStandaloneLatex,
+  deepRepairLatexInObject,
+  escapeLatexInJsonStrings,
+  hasUnrenderedRawLatexInHtml,
+  normalizeProseInlineMathHtml,
+  repairCorruptedLatex,
+} from './latex-sanitizer.js';
 export * from './pbl/operations/kernel/engagement.js';
 export * from './pbl/operations/kernel/proficiency.js';
 export * from './pbl/operations/kernel/progress.js';

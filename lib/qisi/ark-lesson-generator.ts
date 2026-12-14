@@ -1,6 +1,10 @@
 import 'server-only';
 
 import { jsonrepair } from 'jsonrepair';
+import {
+  deepRepairLatexInObject,
+  escapeLatexInJsonStrings,
+} from '@openmaic/generation';
 import type {
   LessonDifferentiation,
   LessonPlanDraft,
@@ -103,18 +107,23 @@ function extractJsonText(raw: string): string {
 
 function parseRobustJson(raw: string): Record<string, unknown> {
   const candidate = extractJsonText(raw);
+  const latexProtected = escapeLatexInJsonStrings(candidate);
+  let parsed: Record<string, unknown>;
   try {
-    return JSON.parse(candidate) as Record<string, unknown>;
+    parsed = JSON.parse(latexProtected) as Record<string, unknown>;
   } catch {
-    // Fallback 1: jsonrepair directly
     try {
-      return JSON.parse(jsonrepair(candidate)) as Record<string, unknown>;
+      parsed = JSON.parse(candidate) as Record<string, unknown>;
     } catch {
-      // Fallback 2: escape stray LaTeX backslashes (e.g. \sin, \theta, \text) before repairing
-      const sanitized = candidate.replace(/\\(?![\\/"bfnrtu])/g, '\\\\');
-      return JSON.parse(jsonrepair(sanitized)) as Record<string, unknown>;
+      try {
+        parsed = JSON.parse(jsonrepair(latexProtected)) as Record<string, unknown>;
+      } catch {
+        const sanitized = latexProtected.replace(/\\(?![\\/"bfnrtu])/g, '\\\\');
+        parsed = JSON.parse(jsonrepair(sanitized)) as Record<string, unknown>;
+      }
     }
   }
+  return deepRepairLatexInObject(parsed);
 }
 
 function normalizeDifficulty(val: unknown): '基础' | '进阶' | '拓展' {

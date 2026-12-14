@@ -4,6 +4,7 @@
 
 import { jsonrepair } from 'jsonrepair';
 import { noopGenerationLogger, type GenerationLogger } from './logger.js';
+import { escapeLatexInJsonStrings } from './latex-sanitizer.js';
 
 export interface JsonParsingOptions {
   logger?: GenerationLogger;
@@ -65,8 +66,20 @@ export function parseJsonResponse<T>(response: string, options: JsonParsingOptio
 }
 
 function tryParseExactJson<T>(response: string): T | null {
+  const trimmed = response.trim();
+  // Protect LaTeX commands whose first letter collides with valid JSON escapes
+  // (\frac -> \f+rac, \theta -> \t+heta, \beta -> \b+eta, \right -> \r+ight, \neq -> \n+eq)
+  // BEFORE JSON.parse silently turns them into control characters!
+  const protectedStr = escapeLatexInJsonStrings(trimmed);
+  if (protectedStr !== trimmed) {
+    try {
+      return JSON.parse(protectedStr) as T;
+    } catch {
+      // Fall through to raw parse
+    }
+  }
   try {
-    return JSON.parse(response.trim()) as T;
+    return JSON.parse(trimmed) as T;
   } catch {
     return null;
   }
@@ -176,7 +189,16 @@ function parseJsonResponseCandidate<T>(response: string, logger: GenerationLogge
  */
 export function tryParseJson<T>(jsonStr: string, options: JsonParsingOptions = {}): T | null {
   const logger = options.logger ?? noopGenerationLogger;
-  // Attempt 1: Try parsing as-is
+  const latexSafeStr = escapeLatexInJsonStrings(jsonStr);
+
+  // Attempt 1: Try parsing LaTeX-protected JSON first, then raw JSON
+  if (latexSafeStr !== jsonStr) {
+    try {
+      return JSON.parse(latexSafeStr) as T;
+    } catch {
+      // Continue to raw parse / repair attempts
+    }
+  }
   try {
     return JSON.parse(jsonStr) as T;
   } catch (error) {
@@ -186,7 +208,7 @@ export function tryParseJson<T>(jsonStr: string, options: JsonParsingOptions = {
 
   // Attempt 2: Fix common JSON issues from AI responses
   try {
-    let fixed = jsonStr;
+    let fixed = latexSafeStr;
 
     // Fix 0: Recover malformed property fragments that were accidentally
     // emitted as standalone strings inside an object, such as:
@@ -195,31 +217,10 @@ export function tryParseJson<T>(jsonStr: string, options: JsonParsingOptions = {
     // The object-context prefix/suffix guards keep valid JSON strings intact.
     fixed = repairQuotedPropertyFragments(fixed);
 
-    // Fix 1: Handle LaTeX-style escapes that break JSON (e.g., \frac, \left, \right, \times, etc.)
-    // These are common in math content and need to be double-escaped
-    // Match backslash followed by letters (LaTeX commands) inside strings,
-    // but skip valid JSON escape sequences (\b, \f, \n, \r, \t, \u)
-    fixed = fixed.replace(/"([^"\\]*(?:\\.[^"\\]*)*)"/g, (_match, content) => {
-      // Double-escape backslash+letter ONLY for non-JSON-escape letters
-      const fixedContent = content.replace(/\\([a-zA-Z])/g, (_m: string, ch: string) => {
-        // Preserve valid JSON escape sequences
-        if ('bfnrtu'.includes(ch)) return `\\${ch}`;
-        return `\\\\${ch}`;
-      });
-      return `"${fixedContent}"`;
-    });
+    // Fix 1: Re-run character-level LaTeX escaper after property fragment recovery
+    fixed = escapeLatexInJsonStrings(fixed);
 
-    // Fix 2: Fix other invalid escape sequences (e.g., \S, \L, etc.)
-    // Valid JSON escapes: \", \\, \/, \b, \f, \n, \r, \t, \uXXXX
-    fixed = fixed.replace(/\\([^"\\\/bfnrtu\n\r])/g, (match, char) => {
-      // If it's a letter, it's likely a LaTeX command
-      if (/[a-zA-Z]/.test(char)) {
-        return '\\\\' + char;
-      }
-      return match;
-    });
-
-    // Fix 3: Try to fix truncated JSON arrays/objects
+    // Fix 2: Try to fix truncated JSON arrays/objects
     const trimmed = fixed.trim();
     if (trimmed.startsWith('[') && !trimmed.endsWith(']')) {
       const lastCompleteObj = fixed.lastIndexOf('}');
@@ -245,7 +246,7 @@ export function tryParseJson<T>(jsonStr: string, options: JsonParsingOptions = {
 
   // Attempt 3: Use jsonrepair to fix malformed JSON (e.g. unescaped quotes in Chinese text)
   try {
-    const repaired = jsonrepair(jsonStr);
+    const repaired = jsonrepair(latexSafeStr);
     return JSON.parse(repaired) as T;
   } catch (error) {
     logJsonParseError('Attempt 3', jsonStr, error, logger);

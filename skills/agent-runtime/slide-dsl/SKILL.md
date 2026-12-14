@@ -583,9 +583,8 @@ change only `text` and never the span numbers.
 `path` + `viewBox` only when `html` is absent (**both** must be present or nothing
 renders at all), and never reads `latex` directly. So the two must not disagree:
 
-- **Patch `latex` and let the server re-render `html` for you.** That is the one
-  automatic rewrite in the whole write path, and it is why changing the formula
-  through `latex` is the correct move.
+- **Patch `latex` and let the server clean & re-render `html` for you.** Both `patch_stage` and `add_element` automatically clean corrupted JSON control-escapes and re-render `html` from `latex`. Never wrap `latex` in outer `$...$` or `$$...$$`, and always double-escape backslashes in JSON tool arguments (`\\frac`, `\\theta`, `\\times`, `\\beta`, `\\right`, `\\neq` — single `\f`/`\t`/`\b`/`\r`/`\n` gets silently eaten by JSON parsers into control characters like `rac{...}`).
+- **Inline formulas inside `text` / `shape.text` / `table` cells**: Use `<span data-inline-math="LATEX">LATEX</span>` (or `$...$`, which the server automatically normalizes into `<span data-inline-math="...">`). Never leave bare unwrapped `\frac{...}` in prose HTML.
 - A patch that sets `html` yourself is taken as authoritative and nothing
   re-renders over it. Setting `html` alone leaves a formula whose source lies.
 - Invalid LaTeX does not fail the patch. KaTeX is called with errors rendered rather

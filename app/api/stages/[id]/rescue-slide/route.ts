@@ -1,7 +1,12 @@
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import type { PPTElement, Slide } from '@openmaic/dsl';
-import { sanitizeSlideElements } from '@openmaic/generation';
+import {
+  normalizeProseInlineMathHtml,
+  parseJsonResponse,
+  processLatexElements,
+  sanitizeSlideElements,
+} from '@openmaic/generation';
 import { withRequestOwner } from '@/lib/server/identity/with-owner';
 import { checkRateLimit } from '@/lib/qisi/rate-limit';
 import { extractImageContentWithArkVision } from '@/lib/qisi/docx-and-vision-parser';
@@ -53,22 +58,20 @@ async function callArkJson(system: string, user: string): Promise<Record<string,
     choices?: Array<{ message?: { content?: string } }>;
   };
   const raw = (data.choices?.[0]?.message?.content ?? '').trim();
-  const cleaned = raw
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim();
-  const start = cleaned.indexOf('{');
-  const end = cleaned.lastIndexOf('}');
-  const jsonStr = start >= 0 && end > start ? cleaned.slice(start, end + 1) : cleaned;
-  return JSON.parse(jsonStr) as Record<string, unknown>;
+  const parsed = parseJsonResponse<Record<string, unknown>>(raw);
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('AI 返回的幻灯片 JSON 格式异常，请重试。');
+  }
+  return parsed;
 }
 
 function escHtml(s: string): string {
-  return s
+  const escaped = s
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/\n/g, '<br/>');
+  return normalizeProseInlineMathHtml(escaped);
 }
 
 function buildDeterministicExerciseSlide(params: {
@@ -399,7 +402,8 @@ ${K12_BLUEPRINT_PROMPT_BLOCK}
 输出要求：
 - 只返回纯 JSON 对象：{"background":{"type":"solid","color":"#..."},"elements":[...]}
 - 必须保留原页中所有 src 为 img_keep_* 的图片元素（可调整其 left/top/width/height 适配新布局，但绝不删掉或改动 src）。
-- text 元素的 content 必须使用 <p style="font-size:...px;color:#...;">...</p>，禁止裸换行。`,
+- text 元素的 content 必须使用 <p style="font-size:...px;color:#...;">...</p>，禁止裸换行。
+- 所有数学/理化公式必须双反斜杠转义（如 \\\\frac{2t}{1+t^2}、\\\\theta、\\\\times），独立大公式用 type:"latex"，行内公式用 $...$ 或 <span data-inline-math="...">。`,
         `页面标题：${body.slideTitle || '当前页'}\n操作指令：${modeInstruction}\n\n当前页 JSON：\n${JSON.stringify({
           background: currentSlide.background,
           elements: compactElements,
@@ -419,14 +423,17 @@ ${K12_BLUEPRINT_PROMPT_BLOCK}
         return el;
       });
 
-      const sanitized = sanitizeSlideElements(restored as unknown as Parameters<typeof sanitizeSlideElements>[0]);
+      const sanitized = sanitizeSlideElements(
+        restored as unknown as Parameters<typeof sanitizeSlideElements>[0],
+      );
+      const latexProcessed = processLatexElements(sanitized);
       const nextSlide: Slide = {
         ...currentSlide,
         background:
           result.background && typeof result.background === 'object'
             ? (result.background as Slide['background'])
             : currentSlide.background,
-        elements: sanitized as unknown as PPTElement[],
+        elements: latexProcessed as unknown as PPTElement[],
       };
 
       void recordTelemetryEvent(ownerId, 'slide_rescued', {

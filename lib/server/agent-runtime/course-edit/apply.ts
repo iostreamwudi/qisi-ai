@@ -1,6 +1,10 @@
 /** Shared scene projections and generic JSON/slide transforms for stage tools. */
 import { nanoid } from 'nanoid';
 import { renderLatexElementHtml } from '@/lib/edit/slide-edit-elements';
+import {
+  cleanStandaloneLatex,
+  normalizeProseInlineMathHtml,
+} from '@openmaic/generation/browser';
 import { validateElementInput, validateSlideCanvas } from './element-schema';
 import type { PBLProjectV2, PBLRole } from '@/lib/pbl/v2/types';
 import type { Action } from '@/lib/types/action';
@@ -694,16 +698,38 @@ export function finalizeSlideContent(
   if (identityIssue) return fail(`patch rejected: ${identityIssue}`);
   const schemaIssues = validateSlideCanvas(after.canvas, before.canvas);
   if (schemaIssues.length > 0) return fail(`patch rejected: ${schemaIssues.join('; ')}`);
-  const beforeLatex = new Map(
-    before.canvas.elements
-      .filter((element) => element.type === 'latex')
-      .map((element) => [element.id, element.latex]),
-  );
+  const beforeById = new Map(before.canvas.elements.map((element) => [element.id, element]));
   for (const element of after.canvas.elements) {
-    if (element.type !== 'latex' || beforeLatex.get(element.id) === element.latex) continue;
-    const html = renderLatexElementHtml(element.latex);
-    if (html !== null) element.html = html;
-    else delete element.html;
+    const prev = beforeById.get(element.id);
+    if (element.type === 'latex') {
+      const prevLatex = prev?.type === 'latex' ? prev.latex : undefined;
+      const cleaned = cleanStandaloneLatex(element.latex);
+      if (prevLatex === cleaned && element.latex === cleaned && element.html) continue;
+      element.latex = cleaned;
+      const html = renderLatexElementHtml(cleaned);
+      if (html !== null) element.html = html;
+      else delete element.html;
+    } else if (element.type === 'text' && typeof element.content === 'string') {
+      const prevContent = prev?.type === 'text' ? prev.content : undefined;
+      if (prevContent !== element.content) {
+        element.content = normalizeProseInlineMathHtml(element.content);
+      }
+    } else if (element.type === 'shape' && element.text && typeof element.text.content === 'string') {
+      const prevContent = prev?.type === 'shape' ? prev.text?.content : undefined;
+      if (prevContent !== element.text.content) {
+        element.text = { ...element.text, content: normalizeProseInlineMathHtml(element.text.content) };
+      }
+    } else if (element.type === 'table' && Array.isArray(element.data)) {
+      element.data = element.data.map((row) =>
+        Array.isArray(row)
+          ? row.map((cell) =>
+              cell && typeof cell.text === 'string'
+                ? { ...cell, text: normalizeProseInlineMathHtml(cell.text) }
+                : cell,
+            )
+          : row,
+      );
+    }
   }
   return ok(after);
 }
@@ -748,6 +774,26 @@ export function applySlideEdit(
       let id = `el-${nanoid(8)}`;
       while (findElement(content, id)) id = `el-${nanoid(8)}`;
       const element = { ...structuredClone(candidate), id } as unknown as PPTElement;
+      if (element.type === 'latex') {
+        element.latex = cleanStandaloneLatex(element.latex);
+        const html = renderLatexElementHtml(element.latex);
+        if (html !== null) element.html = html;
+        else delete element.html;
+      } else if (element.type === 'text' && typeof element.content === 'string') {
+        element.content = normalizeProseInlineMathHtml(element.content);
+      } else if (element.type === 'shape' && element.text && typeof element.text.content === 'string') {
+        element.text = { ...element.text, content: normalizeProseInlineMathHtml(element.text.content) };
+      } else if (element.type === 'table' && Array.isArray(element.data)) {
+        element.data = element.data.map((row) =>
+          Array.isArray(row)
+            ? row.map((cell) =>
+                cell && typeof cell.text === 'string'
+                  ? { ...cell, text: normalizeProseInlineMathHtml(cell.text) }
+                  : cell,
+              )
+            : row,
+        );
+      }
       const next = structuredClone(content);
       next.canvas.elements.splice(index ?? next.canvas.elements.length, 0, element);
       return ok(next);

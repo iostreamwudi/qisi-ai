@@ -1,14 +1,43 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useLayoutEffect } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useLayoutEffect } from 'react';
+import katex from 'katex';
+import { safeKatexOptions, type PPTLatexElement } from '@openmaic/dsl';
 import { useOptionalSlideContext } from '../../context';
-import type { PPTLatexElement } from '@openmaic/dsl';
+import { healLatexSource } from '../../utils/inlineMath';
 
 export interface BaseLatexElementProps {
   elementInfo: PPTLatexElement;
 }
 
 export function BaseLatexElement({ elementInfo }: BaseLatexElementProps) {
+  // Self-heal legacy persisted latex elements whose html snapshot is missing or
+  // contains KaTeX error markup / JSON-corrupted `\f` (`rac{...}`) artifacts.
+  const resolvedHtml = useMemo(() => {
+    const rawHtml = elementInfo.html;
+    const needsHeal =
+      !rawHtml ||
+      rawHtml.includes('katex-error') ||
+      /(?:^|[\s=+\-(,;:])rac\{/.test(elementInfo.latex || '') ||
+      // eslint-disable-next-line no-control-regex
+      /[\x08\x0c]/.test(elementInfo.latex || '');
+
+    if (!needsHeal) return rawHtml;
+    const healed = healLatexSource(elementInfo.latex || '');
+    if (!healed) return rawHtml;
+    try {
+      return katex.renderToString(
+        healed,
+        safeKatexOptions({
+          throwOnError: false,
+          displayMode: true,
+          output: 'html',
+        }),
+      );
+    } catch {
+      return rawHtml;
+    }
+  }, [elementInfo.html, elementInfo.latex]);
   return (
     <div
       className="base-element-latex"
@@ -39,9 +68,9 @@ export function BaseLatexElement({ elementInfo }: BaseLatexElementProps) {
             ...(elementInfo.color ? { color: elementInfo.color } : {}),
           }}
         >
-          {elementInfo.html ? (
+          {resolvedHtml ? (
             <KatexContent
-              html={elementInfo.html}
+              html={resolvedHtml}
               width={elementInfo.width}
               height={elementInfo.height}
               align={elementInfo.align}

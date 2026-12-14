@@ -95,6 +95,7 @@ Rules of the matrix:
   type change is a delete plus an add. Content itself is unchecked — it is stored
   exactly as written, so `slide-dsl` is the only thing standing between your markup
   and a broken page.
+- **Formula & JSON double-escape discipline**: Whenever patching a `latex` element or writing inline formulas in `text`/`shape.text` (`<span data-inline-math="...">` or `$...$`), ALWAYS double-escape backslashes in JSON (`\\frac`, `\\theta`, `\\tan`, `\\times`, `\\beta`, `\\right`, `\\neq`) so `\f`/`\t`/`\b`/`\r`/`\n` are never eaten into control characters (`rac{...}`). Both `patch_stage` and `add_element` automatically clean and re-render `latex` elements and normalize inline math in prose, and after patching you must verify there are zero raw `rac{` / `\frac` strings or red KaTeX errors.
 - **A rejected patch changed nothing.** A bad path, an out-of-bounds index, an
   unknown field, a wrong type or an invalid resulting page fails loud with the page
   as it was. Re-read and resubmit; never force.

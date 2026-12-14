@@ -31,6 +31,7 @@ import {
 } from '@/lib/qisi/textbook-catalog';
 import { checkRateLimit } from '@/lib/qisi/rate-limit';
 import { recordTelemetryEvent } from '@/lib/qisi/telemetry';
+import { deepRepairLatexInObject } from '@openmaic/generation';
 
 export const LESSON_PLAN_TOOL_NAMES = [
   'list_lesson_plans',
@@ -94,7 +95,8 @@ export const LESSON_PLAN_TOOLS_PROMPT = `## 我的教案与 K12 教材版本规�
    - 大纲确认并创建 stage 后，**必须优先调用 \`generate_scenes_batch\`** 批量并发生成页面（每批传 3–6 页，底层自动 3 路并发，速度提升 3 倍！），不要再傻等一页一页串行调用 \`generate_scene\`。
 3. **10 套教学黄金版式、内置矢量教具与合规铁律**：
    - 每页 \`design\` 必须显式指定不同版式骨架（情境封面 / 概念双栏 / 三阶阶梯 / 左图右解 / 红绿易错对比 / 典例分步揭示 / 实验四宫格 / 公式拆解板 / 时间因果链 / 小结分层闯关），**严禁连续两页撞版**。
-   - **高年级理科图必须用内置确定性 SVG 教具**：若页面需要单位圆旋转图、公式推导流程图、坐标系/函数图、受力图、电路图、几何图或地图，务必在 \`design\` 中指明调用内置 \`widget:unit_circle\` / \`widget:formula_flowchart\` / \`widget:coord_plane\` / \`widget:physics_force\` / \`widget:circuit_diagram\` / \`widget:china_map\` / \`widget:world_map\`，严禁让大模型手画复杂几何线框，且严禁手绘中国地图！`;
+   - **高年级理科图必须用内置确定性 SVG 教具**：若页面需要单位圆旋转图、公式推导流程图、坐标系/函数图、受力图、电路图、几何图或地图，务必在 \`design\` 中指明调用内置 \`widget:unit_circle\` / \`widget:formula_flowchart\` / \`widget:coord_plane\` / \`widget:physics_force\` / \`widget:circuit_diagram\` / \`widget:china_map\` / \`widget:world_map\`，严禁让大模型手画复杂几何线框，且严禁手绘中国地图！
+   - **数学/理化公式防损坏铁律（全局生效）**：在任何工具参数（教案、课件大纲、\`patch_stage\`）中书写 LaTeX 公式时，**JSON 字符串内必须双写反斜杠**（如 \`\\\\frac{2t}{1+t^2}\`、\`\\\\theta\`、\`\\\\tan\`、\`\\\\times\`、\`\\\\beta\`、\`\\\\right\`、\`\\\\neq\`），绝不可单写 \`\\f\`/\`\\t\`/\`\\b\`/\`\\r\`/\`\\n\` 导致解析出 \`rac{...}\` 乱码；课件独立重点公式使用 \`type: "latex"\` 元素，正文行内公式用 \`<span data-inline-math="...">\` 或 \`$...$\`。`;
 
 const VALID_BLOCK_TYPES = new Set<LessonCustomBlockType>([
   'blackboard',
@@ -602,8 +604,9 @@ export function buildLessonPlanTools(ownerId: string, sessionId: string): AgentT
     description:
       'Update an existing lesson plan in "我的教案" (modify title/textbook/objectives/subskills/stages/differentiation/guidelines, append or edit teaching widgets, or link a generated courseware stageId).',
     parameters: UpdateLessonPlanParams,
-    async execute(_id, params: Static<typeof UpdateLessonPlanParams>, signal) {
+    async execute(_id, rawParams: Static<typeof UpdateLessonPlanParams>, signal) {
       if (signal?.aborted) throw new Error('aborted');
+      const params = deepRepairLatexInObject(rawParams);
       const planId = params.planId.trim();
       const existing = await getLessonPlanById(planId, ownerId);
       if (!existing) {

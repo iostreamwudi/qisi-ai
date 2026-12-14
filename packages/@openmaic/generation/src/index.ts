@@ -13,6 +13,7 @@ export {
   generateSceneContent,
   generateWidgetContent,
   PBLGenerationError,
+  processLatexElements,
   resolveImageIds,
 } from './scene-generator.js';
 export type {
@@ -28,7 +29,15 @@ export type {
   SlideContentPromptOptions,
 } from './scene-prompts.js';
 export { buildCompleteScene } from './scene-builder.js';
-export { sanitizeSlideElements } from './slide-layout-sanitizer.js';
+export { sanitizeSlideElements, detectSlideIntegrityIssues } from './slide-layout-sanitizer.js';
+export {
+  cleanStandaloneLatex,
+  deepRepairLatexInObject,
+  escapeLatexInJsonStrings,
+  hasUnrenderedRawLatexInHtml,
+  normalizeProseInlineMathHtml,
+  repairCorruptedLatex,
+} from './latex-sanitizer.js';
 export {
   QISI_WIDGET_CATALOG,
   decodeQisiWidgetAlt,

@@ -16,7 +16,7 @@ import { GradientDefs } from './GradientDefs';
 import { BaseTextElement } from '../text/BaseTextElement';
 import { PatternDefs } from './PatternDefs';
 import { preservesPlainTextLineBreaks } from '../../utils/richText';
-import { useInlineMath, useInnerHtml } from '../../utils/inlineMath';
+import { healProseMathHtml, useInlineMath, useInnerHtml } from '../../utils/inlineMath';
 import { hasTextInsets } from '../shared/hasTextInsets';
 
 export interface BaseShapeElementProps {
@@ -80,8 +80,9 @@ function ValidShapeElement({
   };
 
   const proseRef = useRef<HTMLDivElement>(null);
-  const innerHtml = useInnerHtml(text.content);
-  useInlineMath(proseRef, text.content);
+  const healedContent = useMemo(() => healProseMathHtml(text.content), [text.content]);
+  const innerHtml = useInnerHtml(healedContent);
+  useInlineMath(proseRef, healedContent);
 
   const justifyContent =
     text.align === 'top' ? 'flex-start' : text.align === 'bottom' ? 'flex-end' : 'center';

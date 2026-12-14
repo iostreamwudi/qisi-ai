@@ -22,6 +22,153 @@ export const INLINE_MATH_ROOT_ATTRIBUTE = 'data-inline-math-root';
 /** Longest source typeset; longer sources are shown as plain LaTeX text. */
 export const MAX_INLINE_MATH_SOURCE = 2_000;
 
+const MAY_NEED_MATH_HEAL_RE = /\\|\$|[\x08\x09\x0c\x0d]|(?:rac|qrt|ext|oxed|egin|inom)\{|qrt\[/;
+const RAW_TEX_IN_PROSE_RE =
+  /\\(?:frac|dfrac|tfrac|sqrt|sum|int|lim|prod|binom|vec|hat|bar|overline|underline|boxed|begin|left|right|times|cdot|div|pm|leq|geq|neq|approx|equiv|infty|partial|nabla|alpha|beta|gamma|delta|theta|lambda|mu|pi|rho|sigma|tau|phi|varphi|omega|Delta|Sigma|Omega|sin|cos|tan|cot|log|ln|to|rightarrow|Rightarrow|Leftrightarrow|in|notin|subset|cup|cap|forall|exists|angle|perp|parallel|triangle|circ|mathbb|mathrm|mathbf|text)(?![a-zA-Z])/;
+
+function escMathAttr(v: string): string {
+  return v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function unescMathEntities(v: string): string {
+  return v
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&');
+}
+
+/**
+ * Self-heals JSON-corrupted LaTeX (e.g. `\f` -> `\x0c` + `rac` -> `rac{2t}{1+t^2}`,
+ * `\t` -> `\x09` + `heta`, `\b` -> `\x08` + `eta`, `\r` -> `\x0d` + `ight`) at render time
+ * so even already-persisted legacy slides render crisp KaTeX formulas.
+ */
+export function healLatexSource(raw: string): string {
+  if (!raw) return raw;
+  let s = raw
+    // eslint-disable-next-line no-control-regex
+    .replace(/\x0c(?=(?:rac|orall|lat|rown|box)(?![a-zA-Z]))/g, '\\f')
+    // eslint-disable-next-line no-control-regex
+    .replace(
+      /\x09(?=(?:an|heta|imes|ext[a-z]*|au|riangle|op|ilde|frac|binom|herefore|o(?![a-zA-Z])))/g,
+      '\\t',
+    )
+    // eslint-disable-next-line no-control-regex
+    .replace(/\x08(?=(?:eta|ar|egin|inom|ig[glmr]?|oldsymbol|oxed|ullet|ecause|ot)(?![a-zA-Z]))/g, '\\b')
+    // eslint-disable-next-line no-control-regex
+    .replace(/\x0d(?=(?:ho|ight[a-z]*|angle|ef|ceil|floor)(?![a-zA-Z]))/g, '\\r')
+    // eslint-disable-next-line no-control-regex
+    .replace(/\x0a(?=(?:abla|eq|ewline|mid|less|gtr|sim|subseteq?|vdash)(?![a-zA-Z]))/g, '\\n')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\x08\x0c]/g, ' ')
+    .replace(/(^|[\s=+\-(,;:{|<>])rac\{/g, '$1\\frac{')
+    .replace(/(^|[\s=+\-(,;:{|<>])qrt(\{|\[)/g, '$1\\sqrt$2')
+    .replace(/(^|[\s=+\-(,;:{|<>])ext\{/g, '$1\\text{')
+    .replace(/(^|[\s=+\-(,;:{|<>])oxed\{/g, '$1\\boxed{')
+    .replace(/(^|[\s=+\-(,;:{|<>])egin\{/g, '$1\\begin{')
+    .replace(/(^|[\s=+\-(,;:{|<>])inom\{/g, '$1\\binom{')
+    .replace(/(^|[\s=+\-(,;:{|<>])ight(\)|\]|\\\}|\||\.)/g, '$1\\right$2')
+    .replace(/(^|[\s=+\-(,;:{|<>])eft(\(|\[|\\\{|\||\.)/g, '$1\\left$2')
+    .replace(/\u2212/g, '-')
+    .trim();
+
+  if (s.startsWith('$$') && s.endsWith('$$') && s.length > 4) s = s.slice(2, -2).trim();
+  else if (s.startsWith('$') && s.endsWith('$') && s.length > 2 && !s.slice(1, -1).includes('$')) {
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+function makeMathSpan(formula: string): string {
+  const cleaned = healLatexSource(unescMathEntities(formula));
+  if (!cleaned) return '';
+  const e = escMathAttr(cleaned);
+  return `<span ${INLINE_MATH_ATTRIBUTE}="${e}">${e}</span>`;
+}
+
+function healTextChunk(chunk: string): string {
+  if (!chunk || !MAY_NEED_MATH_HEAL_RE.test(chunk)) return chunk;
+  const repaired = healLatexSource(chunk);
+  const delimited = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$([^$\n]+?)\$/g;
+  let out = '';
+  let last = 0;
+  let m: RegExpExecArray | null;
+
+  const wrapBare = (seg: string): string => {
+    if (!seg || !RAW_TEX_IN_PROSE_RE.test(seg)) return seg;
+    const parts = seg.split(/([\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+)/);
+    return parts
+      .map((part) => {
+        if (!part || /^[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+$/.test(part)) return part;
+        if (!RAW_TEX_IN_PROSE_RE.test(part)) return part;
+        const t = part.trim();
+        const i = part.indexOf(t);
+        return `${part.slice(0, i)}${makeMathSpan(t)}${part.slice(i + t.length)}`;
+      })
+      .join('');
+  };
+
+  while ((m = delimited.exec(repaired)) !== null) {
+    out += wrapBare(repaired.slice(last, m.index));
+    const formula = m[1] ?? m[2] ?? m[3] ?? m[4] ?? '';
+    const isSingle = m[4] !== undefined;
+    const isCurrency =
+      isSingle &&
+      (/^\s/.test(formula) ||
+        /\s$/.test(formula) ||
+        /^\d[\d,.]*(?:\s*(?:元|美元|万|亿|USD|RMB))?$/i.test(formula.trim()));
+    if (isCurrency || !formula.trim()) {
+      if (isSingle) {
+        out += '$';
+        last = m.index + 1;
+        delimited.lastIndex = last;
+        continue;
+      }
+      out += m[0];
+    } else {
+      out += makeMathSpan(formula);
+    }
+    last = m.index + m[0].length;
+  }
+  out += wrapBare(repaired.slice(last));
+  return out;
+}
+
+/**
+ * Render-time fast-path healer for slide prose HTML (`text.content`, `shape.text.content`).
+ * Leaves clean prose untouched in O(1); heals legacy corrupted LaTeX (`rac{2t}{1+t^2}`)
+ * and bare `$...$` / `\frac{...}` into canonical `<span data-inline-math="...">`.
+ */
+export function healProseMathHtml(html: string): string {
+  if (!html || !MAY_NEED_MATH_HEAL_RE.test(html)) return html;
+  const saved: string[] = [];
+  const prefix = '\uE000RMATH_';
+  const masked = html.replace(
+    /<span\b[^>]*\bdata-inline-math="([^"]*)"[^>]*>[\s\S]*?<\/span>/gi,
+    (_full, attr: string) => {
+      const idx = saved.length;
+      saved.push(makeMathSpan(attr));
+      return `${prefix}${idx}\uE001`;
+    },
+  );
+  const transformed = masked
+    .split(/(<[^>]+>)/g)
+    .map((tok) => {
+      if (!tok || (tok.startsWith('<') && tok.endsWith('>'))) return tok;
+      if (tok.includes(prefix)) {
+        return tok
+          .split(/(\uE000RMATH_\d+\uE001)/g)
+          .map((sub) => (sub.startsWith(prefix) ? sub : healTextChunk(sub)))
+          .join('');
+      }
+      return healTextChunk(tok);
+    })
+    .join('');
+  return transformed.replace(/\uE000RMATH_(\d+)\uE001/g, (_m, idx: string) => saved[Number(idx)] ?? '');
+}
+
 /**
  * Bound uncached typesetting work in a batch. Live prose roots share a batch;
  * standalone renderInlineMath calls get their own. Ordinary slides fit before
@@ -65,7 +212,8 @@ let typesetCacheSize = 0;
 const deferredTypesets = new WeakMap<Element, { latex: string; entry: TypesetEntry }>();
 
 /** Typeset one formula, or `null` to keep its source as text. */
-function typesetUncached(doc: Document, latex: string): Element | null {
+function typesetUncached(doc: Document, rawLatex: string): Element | null {
+  const latex = healLatexSource(rawLatex);
   if (!latex.trim() || latex.length > MAX_INLINE_MATH_SOURCE) return null;
   const host = doc.createElement('span');
   try {

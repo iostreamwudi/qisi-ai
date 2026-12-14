@@ -204,11 +204,10 @@ vertically, not by adding filler.
 The page has ten element types and they are not interchangeable. Getting this
 wrong is the failure that renders as literal source code on a slide.
 
-- **Any mathematics is a latex element.** LaTeX syntax inside a text element or
-  a table cell renders as the raw string — the learner reads `\frac{a}{b}`.
-  This holds for the small ones too (`x^2`, `a/b`).
+- **Standalone display formulas are `latex` elements; inline formulas inside prose use `<span data-inline-math="...">` or `$...$`.** Never write bare unwrapped LaTeX (like `\frac{a}{b}`) in plain text — it renders as literal source code!
+- **JSON double-escaping rule for LaTeX (CRITICAL)**: Inside every JSON string (both `latex` elements and `text`/`shape` HTML), ALWAYS double-escape backslashes (`\\frac`, `\\theta`, `\\tan`, `\\times`, `\\text`, `\\beta`, `\\begin`, `\\right`, `\\neq`). A single backslash before `f`/`t`/`b`/`r`/`n` is a valid JSON control escape (`\f` = form feed, `\t` = tab, `\b` = backspace, `\r` = CR), which silently turns `\frac{2t}{1+t^2}` into broken `rac{2t}{1+t^2}`!
 - **A latex element's rendered form is cached.** Write the new source to that
-  element's `latex` and the server re-renders the cached `html` the renderer
+  element's `latex` (without outer `$...$`) and the server cleans and re-renders the cached `html` the renderer
   actually paints. Verify the result with a preview.
 - **Table cells are plain text.** No formulas, no markup.
 - **A code element takes plain lines**, split on newlines, and renders as a
@@ -262,7 +261,7 @@ Check only the elements you touched, and check these:
 6. Zero crude shape clip-art (stacked rectangles pretending to be physical
    objects) and zero standalone ASCII brace/bracket text (`{`, `}`, `┌┐`).
 7. Any decorative shape anchored to something you moved has moved with it.
-8. No LaTeX, and no raw markup, sitting inside text or table content.
+8. No raw LaTeX (`\frac`, `rac{`, `\sqrt`), no control-char corruption, and no red `katex-error` markup anywhere on the page.
 7. The words still read like a slide — keywords and short phrases, under ~20
    words or ~30 Chinese characters per line, no spoken sentences, and no text
    attributed to the teacher by name or role. Prose that wants to be spoken

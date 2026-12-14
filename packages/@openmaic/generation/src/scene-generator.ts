@@ -36,6 +36,7 @@ import { postProcessInteractiveHtml } from './interactive-post-processor.js';
 import { findInteractiveScriptSyntaxFailure } from './interactive-script-validator.js';
 import { parseActionsFromStructuredOutput } from './action-parser.js';
 import { parseJsonResponse } from './json-repair.js';
+import { cleanStandaloneLatex } from './latex-sanitizer.js';
 import {
   detectSlideIntegrityIssues,
   sanitizeSlideElements,
@@ -608,11 +609,11 @@ function stripNulls(el: unknown): unknown {
 }
 
 /**
- * Process LaTeX elements: render latex string to HTML using KaTeX.
- * Fills in html and fixedRatio fields.
- * Elements that fail conversion are removed.
+ * Process LaTeX elements: sanitize corrupted JSON escapes & delimiters,
+ * then render latex string to HTML using KaTeX with strict validation + safe repair.
+ * Fills in latex (cleaned), html, and fixedRatio fields.
  */
-function processLatexElements(
+export function processLatexElements(
   elements: GeneratedSlideData['elements'],
   log: GenerationLogger = noopGenerationLogger,
 ): GeneratedSlideData['elements'] {
@@ -620,30 +621,74 @@ function processLatexElements(
     .map((el) => {
       if (el.type !== 'latex') return el;
 
-      const latexStr = el.latex as string | undefined;
-      if (!latexStr) {
+      const rawLatex = el.latex as string | undefined;
+      if (!rawLatex) {
         log.warn('Latex element missing latex string, removing');
         return null;
       }
 
-      try {
-        const html = katex.renderToString(
-          latexStr,
+      const cleanedLatex = cleanStandaloneLatex(rawLatex);
+      if (!cleanedLatex) {
+        log.warn('Latex element empty after cleaning, removing');
+        return null;
+      }
+
+      const renderStrict = (src: string) =>
+        katex.renderToString(
+          src,
           safeKatexOptions({
-            throwOnError: false,
+            throwOnError: true,
             displayMode: true,
             output: 'html',
           }),
         );
 
+      try {
+        const html = renderStrict(cleanedLatex);
         return {
           ...el,
+          latex: cleanedLatex,
           html,
           fixedRatio: true,
         };
-      } catch (err) {
-        log.warn(`Failed to render latex "${latexStr}":`, err);
-        return null;
+      } catch {
+        // Secondary safe syntax repair (Chinese punctuation inside math, stray %, unsupported \displaystyle)
+        const rescued = cleanedLatex
+          .replace(/，/g, ', ')
+          .replace(/；/g, '; ')
+          .replace(/（/g, '(')
+          .replace(/）/g, ')')
+          .replace(/(?<!\\)%/g, '\\%');
+        try {
+          const html = renderStrict(rescued);
+          log.info(`Recovered LaTeX syntax via secondary repair: "${rescued.slice(0, 60)}"`);
+          return {
+            ...el,
+            latex: rescued,
+            html,
+            fixedRatio: true,
+          };
+        } catch (err) {
+          log.warn(`Failed strict KaTeX render for "${cleanedLatex}":`, err);
+          try {
+            const html = katex.renderToString(
+              rescued,
+              safeKatexOptions({
+                throwOnError: false,
+                displayMode: true,
+                output: 'html',
+              }),
+            );
+            return {
+              ...el,
+              latex: rescued,
+              html,
+              fixedRatio: true,
+            };
+          } catch {
+            return null;
+          }
+        }
       }
     })
     .filter((el): el is NonNullable<typeof el> => el !== null);
@@ -832,7 +877,11 @@ async function generateSlideContent(
    - **高中 / 竞赛班**：**理性学术微质感**——温润象牙白底（#FAF9F6）、克制圆角（10-12px）、左侧细色条卡片、高对比度公式聚焦框；**严禁画大块灰色装饰底圆压住左上角徽章、严禁画波浪卡通装饰线或幼稚贴纸！**
 4. **10 套教学黄金版式轮换（严禁连续撞版）** & **典例答案点击揭示**：
    - 轮换使用：情境封面 / 概念双栏 / 三阶阶梯 / 左图右解 / 红绿易错对比 / 典例分步揭示 / 实验四宫格 / 公式拆解板 / 时间因果链 / 小结分层闯关。
-   - 若本页含参考答案或规范解析，将解答文本框 \`id\` 命名为 \`qisi-reveal-1\`、\`qisi-reveal-2\` 以支持全屏上课时点击分步揭示。`;
+   - 若本页含参考答案或规范解析，将解答文本框 \`id\` 命名为 \`qisi-reveal-1\`、\`qisi-reveal-2\` 以支持全屏上课时点击分步揭示。
+5. **数学/理化公式与 JSON 双反斜杠铁律（严禁出现 \`rac{...}\` 乱码或红色报错）**：
+   - **独立重点公式**：必须使用 \`{"type":"latex","latex":"\\\\sin x = \\\\frac{2t}{1+t^2}", ...}\` 元素（不要包裹 \`$...$\`），系统会用 KaTeX 高清排版并导出为 Word/PPT 原生可编辑公式。
+   - **正文行内公式**：若必须在 \`text\` / \`shape.text\` 的 HTML 中写行内公式，必须写成 \`<span data-inline-math="\\\\frac{2t}{1+t^2}">\\\\frac{2t}{1+t^2}</span>\` 或 \`$\\\\frac{2t}{1+t^2}$\`，**严禁裸写未包裹的 \`\\frac\`**！
+   - **JSON 字符串必须双反斜杠转义**：在 JSON 中所有 LaTeX 命令都必须写双反斜杠（\`\\\\frac\`、\`\\\\theta\`、\`\\\\tan\`、\`\\\\times\`、\`\\\\text\`、\`\\\\beta\`、\`\\\\begin\`、\`\\\\right\`、\`\\\\neq\`），绝不可写单反斜杠 \`\\f\`/\`\\t\`/\`\\b\`/\`\\r\`/\`\\n\`（否则会被 JSON 解析器吞成控制字符，导致界面露出 \`rac{2t}{1+t^2}\`）！`;
 
   const isRawJsonTruncated = (raw: string): boolean => {
     const t = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
@@ -882,7 +931,8 @@ async function generateSlideContent(
     }
     const previewFixed = fixElementDefaults(generatedData.elements, assignedImages, log);
     const previewSanitized = sanitizeSlideElements(previewFixed);
-    const issues = detectSlideIntegrityIssues(previewSanitized);
+    const previewLatex = processLatexElements(previewSanitized, log);
+    const issues = detectSlideIntegrityIssues(previewLatex);
     return issues.length > 0 ? issues.join(',') : null;
   })();
 
@@ -892,11 +942,12 @@ async function generateSlideContent(
     );
     const retryPrompt =
       `${userPrompt}\n\n【⚠️ 自动质检重试指令】\n` +
-      `你上一次生成的 JSON 触发了质量门禁（原因：${needsIntegrityRetry}），出现了截断或空白卡片！\n` +
+      `你上一次生成的 JSON 触发了质量门禁（原因：${needsIntegrityRetry}），出现了截断、空白卡片或 LaTeX 公式损坏！\n` +
       `本次必须严格遵守：\n` +
       `1. 整页元素总数严格控制在 10–16 个以内，保证 JSON 100% 完整闭合；\n` +
       `2. 每一张卡片都必须有清晰完整的标题与正文，绝不允许出现空卡片或只有编号没有文字的残缺卡片；\n` +
-      `3. 若需要单位圆、坐标系、流程图或受力图，直接用单个 image 元素调用 src="widget:unit_circle" 或 widget:{kind:"formula_flowchart",params:{...}}，严禁用几十根 line 手拼！`;
+      `3. 所有公式中的反斜杠在 JSON 内必须双写（如 \\\\frac{2t}{1+t^2}、\\\\theta、\\\\times），独立大公式用 type:"latex"，行内公式用 $...$ 或 <span data-inline-math="...">；\n` +
+      `4. 若需要单位圆、坐标系、流程图或受力图，直接用单个 image 元素调用 src="widget:unit_circle" 或 widget:{kind:"formula_flowchart",params:{...}}，严禁用几十根 line 手拼！`;
     const retryResponse = await aiCall(fullSystemPrompt, retryPrompt, visionImages);
     const retryData = parseJsonResponse<GeneratedSlideData>(retryResponse);
     if (retryData && Array.isArray(retryData.elements) && retryData.elements.length > 0) {

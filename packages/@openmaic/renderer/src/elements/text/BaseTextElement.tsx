@@ -1,11 +1,11 @@
 'use client';
 
-import { useRef, type CSSProperties, type ReactNode } from 'react';
+import { useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
 import type { PPTTextElement } from '@openmaic/dsl';
 import { useElementShadow } from '../shared/useElementShadow';
 import { ElementOutline } from '../shared/ElementOutline';
 import { preservesPlainTextLineBreaks } from '../../utils/richText';
-import { useInlineMath, useInnerHtml } from '../../utils/inlineMath';
+import { healProseMathHtml, useInlineMath, useInnerHtml } from '../../utils/inlineMath';
 import { useOptionalSlideContext } from '../../context';
 import { hasTextInsets } from '../shared/hasTextInsets';
 
@@ -25,8 +25,12 @@ export function BaseTextElement({
 }: BaseTextElementProps) {
   const { shadowStyle } = useElementShadow(elementInfo.shadow);
   const proseRef = useRef<HTMLDivElement>(null);
-  const innerHtml = useInnerHtml(elementInfo.content);
-  useInlineMath(proseRef, elementInfo.content);
+  const healedContent = useMemo(
+    () => healProseMathHtml(elementInfo.content),
+    [elementInfo.content],
+  );
+  const innerHtml = useInnerHtml(healedContent);
+  useInlineMath(proseRef, healedContent);
   // Imported OOXML text carries its own bodyPr insets on the outer div.
   // Adding the editor's default inset again shifts the label and reduces line width.
   const contentHasTextInsets = hasTextInsets(elementInfo.content);
