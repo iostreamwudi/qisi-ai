@@ -34,12 +34,14 @@ import {
   X,
 } from 'lucide-react';
 import { SlideCanvas, SlideRendererProvider } from '@openmaic/renderer';
-import type { Scene, SlideContent } from '@/lib/types/stage';
+import type { QuizContent, Scene, SlideContent } from '@/lib/types/stage';
 import { extractSlideRevealItems } from '@/lib/qisi/pptx-reveal-animations';
 import {
   createPresenterChannel,
+  type PresentationItem,
   type PresenterSyncMessage,
 } from '@/lib/qisi/presenter-sync';
+import { QuizSlideView } from '@/components/qisi/QuizSlideView';
 import { cn } from '@/lib/utils';
 
 type InkColor = '#ef4444' | '#f59e0b' | '#06b6d4';
@@ -80,19 +82,34 @@ export function ClassroomFullscreenPlayer({
   readonly courseTitle?: string;
   readonly initialMode?: PresentationMode;
 }) {
-  const slideScenes = useMemo(
-    () => scenes.filter((s) => s.content.type === 'slide'),
+  const presentableScenes = useMemo(
+    () => scenes.filter((s) => s.content.type === 'slide' || s.content.type === 'quiz'),
     [scenes],
   );
-  const slidesOnly = useMemo(
-    () => slideScenes.map((s) => (s.content as SlideContent).canvas),
-    [slideScenes],
+  const deckItems = useMemo<PresentationItem[]>(
+    () =>
+      presentableScenes.map((s) =>
+        s.content.type === 'slide'
+          ? {
+              kind: 'slide' as const,
+              id: s.id,
+              title: s.title,
+              slide: (s.content as SlideContent).canvas,
+            }
+          : {
+              kind: 'quiz' as const,
+              id: s.id,
+              title: s.title,
+              questions: (s.content as QuizContent).questions ?? [],
+            },
+      ),
+    [presentableScenes],
   );
   const initialIndex = useMemo(() => {
     if (!initialSceneId) return 0;
-    const idx = slideScenes.findIndex((s) => s.id === initialSceneId);
+    const idx = presentableScenes.findIndex((s) => s.id === initialSceneId);
     return idx >= 0 ? idx : 0;
-  }, [slideScenes, initialSceneId]);
+  }, [presentableScenes, initialSceneId]);
 
   const channelKey = stageId || 'qisi_local_stage';
 
@@ -117,13 +134,16 @@ export function ClassroomFullscreenPlayer({
   const channelRef = useRef<BroadcastChannel | null>(null);
   const audienceWinRef = useRef<Window | null>(null);
 
-  const currentScene = slideScenes[index];
-  const currentSlide = slidesOnly[index] ?? null;
-  const nextSlide = slidesOnly[index + 1] ?? null;
+  const currentScene = presentableScenes[index];
+  const currentItem = deckItems[index] ?? null;
+  const nextItem = deckItems[index + 1] ?? null;
+  const currentSlide = currentItem?.kind === 'slide' ? currentItem.slide : null;
   const revealItems = useMemo(
     () => (currentSlide ? extractSlideRevealItems(currentSlide) : []),
     [currentSlide],
   );
+  const totalRevealSteps =
+    currentItem?.kind === 'quiz' ? currentItem.questions.length : revealItems.length;
   const scriptText = useMemo(() => getSceneSpeechScript(currentScene), [currentScene]);
 
   const postSync = useCallback((msg: PresenterSyncMessage) => {
@@ -139,13 +159,38 @@ export function ClassroomFullscreenPlayer({
     postSync({ type: 'INK_CLEAR' });
   }, [postSync]);
 
-  const openAudienceWindow = useCallback(() => {
+  const openAudienceWindow = useCallback(async () => {
+    // Reuse existing open audience window so we NEVER spawn duplicate popups!
+    if (audienceWinRef.current && !audienceWinRef.current.closed) {
+      audienceWinRef.current.focus();
+      return;
+    }
     const url = `/present/${encodeURIComponent(channelKey)}`;
-    const win = window.open(
-      url,
-      `qisi_audience_${channelKey}`,
-      'popup=yes,width=1280,height=720,menubar=no,toolbar=no,location=no,status=no',
-    );
+    let features =
+      'popup=yes,width=1280,height=720,menubar=no,toolbar=no,location=no,status=no';
+    try {
+      const w = window as unknown as {
+        getScreenDetails?: () => Promise<{
+          screens?: Array<{
+            isPrimary?: boolean;
+            availLeft: number;
+            availTop: number;
+            availWidth: number;
+            availHeight: number;
+          }>;
+        }>;
+      };
+      if (typeof w.getScreenDetails === 'function') {
+        const details = await w.getScreenDetails();
+        const ext = details.screens?.find((s) => !s.isPrimary);
+        if (ext) {
+          features = `popup=yes,left=${ext.availLeft},top=${ext.availTop},width=${ext.availWidth},height=${ext.availHeight},menubar=no,toolbar=no,location=no,status=no`;
+        }
+      }
+    } catch {
+      // Permission not granted or unsupported — fall back to standard popup dimensions
+    }
+    const win = window.open(url, `qisi_audience_${channelKey}`, features);
     if (win) {
       audienceWinRef.current = win;
       win.focus();
@@ -153,18 +198,21 @@ export function ClassroomFullscreenPlayer({
   }, [channelKey]);
 
   const goNext = useCallback(() => {
-    if (revealedCount < revealItems.length) {
-      setRevealedCount((c) => Math.min(revealItems.length, c + 1));
+    if (revealedCount < totalRevealSteps) {
+      setRevealedCount((c) => Math.min(totalRevealSteps, c + 1));
       return;
     }
-    setIndex((i) => Math.min(slideScenes.length - 1, i + 1));
-  }, [revealedCount, revealItems.length, slideScenes.length]);
+    setIndex((i) => Math.min(presentableScenes.length - 1, i + 1));
+  }, [revealedCount, totalRevealSteps, presentableScenes.length]);
 
   const goPrev = useCallback(() => {
     setIndex((i) => Math.max(0, i - 1));
   }, []);
 
-  // Initialize mode & fullscreen / audience popup on open
+  // Initialize mode & fullscreen / audience popup on open.
+  // IMPORTANT: Only auto-open the external audience window when an extended 2nd display
+  // (`screen.isExtended`) is actually attached; on a single-screen laptop, keep the
+  // WPS Presenter Console cleanly in-place without slamming a popup window over the screen!
   useEffect(() => {
     if (!open) return;
     setViewMode(initialMode);
@@ -179,7 +227,13 @@ export function ClassroomFullscreenPlayer({
       const el = rootRef.current;
       if (el && el.requestFullscreen) el.requestFullscreen().catch(() => {});
     } else {
-      openAudienceWindow();
+      const hasExtendedMonitor = Boolean(
+        typeof window !== 'undefined' &&
+          (window.screen as Screen & { isExtended?: boolean }).isExtended,
+      );
+      if (hasExtendedMonitor) {
+        void openAudienceWindow();
+      }
     }
 
     return () => {
@@ -200,7 +254,7 @@ export function ClassroomFullscreenPlayer({
       ch.postMessage({
         type: 'SYNC_DECK',
         courseTitle: courseTitle || 'Qisi AI 备课课件',
-        slides: slidesOnly,
+        items: deckItems,
         index,
         revealedCount,
       } satisfies PresenterSyncMessage);
@@ -335,7 +389,7 @@ export function ClassroomFullscreenPlayer({
     }
   };
 
-  if (!open || !currentSlide) return null;
+  if (!open || !currentItem) return null;
 
   const slideStageCanvas = (
     <div
@@ -344,38 +398,48 @@ export function ClassroomFullscreenPlayer({
         if (tool === 'none') goNext();
       }}
     >
-      <SlideRendererProvider slide={currentSlide} classroomSizing>
-        <SlideCanvas slide={currentSlide} canvasPercentage={100} />
-      </SlideRendererProvider>
+      {currentItem.kind === 'slide' ? (
+        <>
+          <SlideRendererProvider slide={currentItem.slide} classroomSizing>
+            <SlideCanvas slide={currentItem.slide} canvasPercentage={100} />
+          </SlideRendererProvider>
 
-      {/* Step-by-Step Click-to-Reveal Answer Veils */}
-      {revealItems.map((item, stepIdx) => {
-        if (stepIdx < revealedCount) return null;
-        const el = item.element;
-        return (
-          <button
-            key={item.elementId}
-            type="button"
-            data-testid={`qisi-reveal-veil-${stepIdx}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              setRevealedCount((c) => Math.max(c, stepIdx + 1));
-            }}
-            style={{
-              left: `${(el.left / 1000) * 100}%`,
-              top: `${(el.top / 562.5) * 100}%`,
-              width: `${(('width' in el ? el.width : 300) / 1000) * 100}%`,
-              height: `${(('height' in el ? el.height : 90) / 562.5) * 100}%`,
-            }}
-            className="absolute z-20 flex flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-[#0e7490]/60 bg-[#f0fdfa]/95 px-3 text-center text-[#0e7490] shadow-md backdrop-blur-md transition-all hover:bg-[#ccfbf1]"
-          >
-            <Eye className="size-4" />
-            <span className="text-[12px] font-semibold">
-              点击或按空格揭示第 {stepIdx + 1} 步解析
-            </span>
-          </button>
-        );
-      })}
+          {/* Step-by-Step Click-to-Reveal Answer Veils */}
+          {revealItems.map((item, stepIdx) => {
+            if (stepIdx < revealedCount) return null;
+            const el = item.element;
+            return (
+              <button
+                key={item.elementId}
+                type="button"
+                data-testid={`qisi-reveal-veil-${stepIdx}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setRevealedCount((c) => Math.max(c, stepIdx + 1));
+                }}
+                style={{
+                  left: `${(el.left / 1000) * 100}%`,
+                  top: `${(el.top / 562.5) * 100}%`,
+                  width: `${(('width' in el ? el.width : 300) / 1000) * 100}%`,
+                  height: `${(('height' in el ? el.height : 90) / 562.5) * 100}%`,
+                }}
+                className="absolute z-20 flex flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-[#0e7490]/60 bg-[#f0fdfa]/95 px-3 text-center text-[#0e7490] shadow-md backdrop-blur-md transition-all hover:bg-[#ccfbf1]"
+              >
+                <Eye className="size-4" />
+                <span className="text-[12px] font-semibold">
+                  点击或按空格揭示第 {stepIdx + 1} 步解析
+                </span>
+              </button>
+            );
+          })}
+        </>
+      ) : (
+        <QuizSlideView
+          title={currentItem.title}
+          questions={currentItem.questions}
+          revealedCount={revealedCount}
+        />
+      )}
 
       {/* Chalk / Highlighter Canvas Overlay */}
       <canvas
@@ -436,17 +500,17 @@ export function ClassroomFullscreenPlayer({
             {/* Audience Projector Status + Reopen */}
             <button
               type="button"
-              onClick={openAudienceWindow}
+              onClick={() => void openAudienceWindow()}
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-medium transition-colors',
                 audienceConnected
                   ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/35 hover:bg-emerald-500/25'
-                  : 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/45 hover:bg-amber-500/30',
+                  : 'bg-cyan-500/15 text-cyan-200 ring-1 ring-cyan-400/35 hover:bg-cyan-500/25',
               )}
-              title="将弹出的纯净观众窗口拖到教室投影仪/大屏全屏，学生完全看不到提词稿"
+              title="连接教室投影仪/第二块屏幕时，点此打开独立纯净观众投屏窗（无提词稿），自动或拖至扩展屏全屏"
             >
               <ExternalLink className="size-3.5" />
-              <span>{audienceConnected ? '观众投屏已同步' : '打开观众投屏窗口'}</span>
+              <span>{audienceConnected ? '观众投屏已同步' : '打开独立观众投屏窗'}</span>
             </button>
 
             {/* Class Timer */}
@@ -503,10 +567,12 @@ export function ClassroomFullscreenPlayer({
           <div className="flex flex-col min-h-0 gap-3">
             <div className="flex items-center justify-between text-[12px] text-zinc-400">
               <span>
-                当前投屏画面（第 {index + 1} / {slideScenes.length} 页 · {currentScene?.title || ''}）
+                当前画面（第 {index + 1} / {presentableScenes.length} 页 · {currentScene?.title || ''}）
               </span>
               <span className="text-cyan-400/90">
-                在此画笔/激光笔操作将实时镜像到观众大屏
+                {audienceConnected
+                  ? '画笔 / 激光笔 / 揭示答案已实时镜像到观众大屏'
+                  : '如需外接投影双屏，点击右上角「打开独立观众投屏窗」'}
               </span>
             </div>
             <div className="flex flex-1 min-h-0 items-center justify-center">
@@ -521,14 +587,22 @@ export function ClassroomFullscreenPlayer({
               <div className="mb-2 flex items-center justify-between text-[11.5px] text-zinc-400">
                 <span>下一页预告</span>
                 <span className="truncate max-w-[200px] text-zinc-300">
-                  {slideScenes[index + 1]?.title || '已是最后一页'}
+                  {presentableScenes[index + 1]?.title || '已是最后一页'}
                 </span>
               </div>
-              {nextSlide ? (
+              {nextItem ? (
                 <div className="relative aspect-video w-full max-w-[300px] mx-auto overflow-hidden rounded-lg bg-black ring-1 ring-white/10 pointer-events-none">
-                  <SlideRendererProvider slide={nextSlide} classroomSizing>
-                    <SlideCanvas slide={nextSlide} canvasPercentage={100} />
-                  </SlideRendererProvider>
+                  {nextItem.kind === 'slide' ? (
+                    <SlideRendererProvider slide={nextItem.slide} classroomSizing>
+                      <SlideCanvas slide={nextItem.slide} canvasPercentage={100} />
+                    </SlideRendererProvider>
+                  ) : (
+                    <QuizSlideView
+                      title={nextItem.title}
+                      questions={nextItem.questions}
+                      compact
+                    />
+                  )}
                 </div>
               ) : (
                 <div className="flex h-[120px] items-center justify-center rounded-lg border border-dashed border-white/15 text-[12.5px] text-zinc-500">
@@ -586,15 +660,19 @@ export function ClassroomFullscreenPlayer({
             上一页
           </button>
           <span className="min-w-[76px] text-center font-mono text-[13px] text-zinc-200">
-            {index + 1} / {slideScenes.length}
+            {index + 1} / {presentableScenes.length}
           </span>
           <button
             type="button"
-            disabled={index >= slideScenes.length - 1 && revealedCount >= revealItems.length}
+            disabled={index >= presentableScenes.length - 1 && revealedCount >= totalRevealSteps}
             onClick={goNext}
             className="inline-flex items-center gap-1 rounded-full bg-[#0e7490] px-4 py-1.5 font-medium text-white hover:bg-[#0c637a] disabled:opacity-35"
           >
-            {revealedCount < revealItems.length ? '揭示解析' : '下一页'}
+            {revealedCount < totalRevealSteps
+              ? currentItem.kind === 'quiz'
+                ? '揭示答案'
+                : '揭示解析'
+              : '下一页'}
             <ChevronRight className="size-4" />
           </button>
 
@@ -649,17 +727,19 @@ export function ClassroomFullscreenPlayer({
             </div>
           ) : null}
 
-          {revealItems.length > 0 ? (
+          {totalRevealSteps > 0 ? (
             <>
               <span className="mx-1 h-5 w-px bg-white/15" />
-              {revealedCount < revealItems.length ? (
+              {revealedCount < totalRevealSteps ? (
                 <button
                   type="button"
-                  onClick={() => setRevealedCount((c) => Math.min(revealItems.length, c + 1))}
+                  onClick={() => setRevealedCount((c) => Math.min(totalRevealSteps, c + 1))}
                   className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-3 py-1.5 text-emerald-300 hover:bg-emerald-500/30"
                 >
                   <Eye className="size-3.5" />
-                  揭示第 {revealedCount + 1}/{revealItems.length} 步
+                  {currentItem.kind === 'quiz'
+                    ? `揭示第 ${revealedCount + 1}/${totalRevealSteps} 题答案`
+                    : `揭示第 ${revealedCount + 1}/${totalRevealSteps} 步`}
                 </button>
               ) : (
                 <button
@@ -710,11 +790,11 @@ export function ClassroomFullscreenPlayer({
             <ChevronLeft className="size-4" />
           </button>
           <span className="min-w-[66px] text-center font-mono text-[12px] text-zinc-200">
-            {index + 1} / {slideScenes.length}
+            {index + 1} / {presentableScenes.length}
           </span>
           <button
             type="button"
-            disabled={index >= slideScenes.length - 1 && revealedCount >= revealItems.length}
+            disabled={index >= presentableScenes.length - 1 && revealedCount >= totalRevealSteps}
             onClick={goNext}
             className="rounded-full p-1.5 hover:bg-white/10 disabled:opacity-35"
           >
@@ -765,12 +845,18 @@ export function ClassroomFullscreenPlayer({
                 document.exitFullscreen().catch(() => {});
               }
               setViewMode('presenter');
-              openAudienceWindow();
+              const hasExtendedMonitor = Boolean(
+                typeof window !== 'undefined' &&
+                  (window.screen as Screen & { isExtended?: boolean }).isExtended,
+              );
+              if (hasExtendedMonitor) {
+                void openAudienceWindow();
+              }
             }}
             className="ml-1 inline-flex items-center gap-1 rounded-full bg-[#0e7490]/30 px-2.5 py-1 text-cyan-200 hover:bg-[#0e7490]/50"
           >
             <MonitorPlay className="size-3.5" />
-            切换双屏演讲者
+            切换演讲者视图
           </button>
 
           <button

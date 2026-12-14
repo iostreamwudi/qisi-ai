@@ -482,7 +482,7 @@ function renderCoordPlaneSvg(p: CoordPlaneParams): string {
   for (let i = 0; i <= samples; i += 1) {
     const x = -xR + (2 * xR * i) / samples;
     const y = evalFn(x);
-    if (y === null || !Number.isFinite(y) || y < -yR * 1.15 || y > yR * 1.15) {
+    if (y === null || !Number.isFinite(y) || y < -yR || y > yR) {
       if (currentPts.length > 1) segments.push(`M${currentPts.join(' L')}`);
       currentPts = [];
     } else {
@@ -520,7 +520,6 @@ function renderCoordPlaneSvg(p: CoordPlaneParams): string {
   }
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
-  <defs><clipPath id="cp-clip"><rect x="${cx - halfW}" y="${cy - halfH}" width="${halfW * 2}" height="${halfH * 2}"/></clipPath></defs>
   <rect x="0" y="0" width="${W}" height="${H}" rx="16" fill="#FFFFFF" stroke="#DCE6EE" stroke-width="2"/>
   <text x="28" y="38" font-size="18" font-weight="700" fill="#1E293B" font-family="'Noto Sans SC', sans-serif">${esc(p.title || '平面直角坐标系与函数图像')}</text>
   <rect x="${W - 220}" y="16" width="194" height="32" rx="16" fill="#ECFEFF" stroke="#A5F3FC" stroke-width="1.2"/>
@@ -533,7 +532,7 @@ function renderCoordPlaneSvg(p: CoordPlaneParams): string {
   <polygon points="${cx},${cy - halfH - 24} ${cx - 5},${cy - halfH - 13} ${cx + 5},${cy - halfH - 13}" fill="#334155"/>
   <text x="${cx + 12}" y="${cy - halfH - 12}" font-size="14" font-style="italic" font-weight="700" fill="#334155" font-family="serif">y</text>
   <text x="${cx - 14}" y="${cy + 16}" font-size="12" font-weight="700" fill="#334155" font-family="serif">O</text>
-  <g clip-path="url(#cp-clip)">
+  <g>
     ${segments.map((d) => `<path d="${d}" fill="none" stroke="#0E7490" stroke-width="3" stroke-linecap="round"/>`).join('')}
     ${keyPts.join('')}
   </g>

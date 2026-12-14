@@ -2332,13 +2332,11 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
                 scenesCount={totalScenesCount}
                 whiteboardOpen={whiteboardOpen}
                 sidebarCollapsed={sidebarCollapsed}
-                chatCollapsed={chatAreaCollapsed}
+                chatCollapsed={true}
                 onToggleSidebar={
                   mobile ? mobileToggleDirectory : () => setSidebarCollapsed(!sidebarCollapsed)
                 }
-                onToggleChat={
-                  mobile ? mobileToggleChat : () => setChatAreaCollapsed(!chatAreaCollapsed)
-                }
+                onToggleChat={undefined}
                 onPrevSlide={handlePreviousScene}
                 onNextSlide={handleNextScene}
                 onWhiteboardClose={handleWhiteboardToggle}
@@ -2374,9 +2372,10 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
           )}
         </div>
 
-        {/* Chat Area — playback / autonomous always renders it here; Pro
-          (edit) mode unmounts this whole PlaybackChromeRoot, so the
-          edit branch has no chat. */}
+        {/* Qisi AI Single-Teacher Studio: duplicate side "笔记 / 对话" ChatArea removed.
+            Per-page verbatim teacher scripts live cleanly in the dedicated bottom Teleprompter bar
+            (and AI courseware editing lives in the right-hand AI Copilot pane). */}
+        {false && (
         <div
           className="classroom-chat flex shrink-0"
           data-open={mobilePanel !== null && mobilePanel !== 'directory'}
@@ -2478,6 +2477,7 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
             shouldHoldAfterReveal={discussionTTS.shouldHold}
           />
         </div>
+        )}
         {mobile && (
           <>
             <div className="mobile-classroom-composer" ref={setMobileComposerHost} />

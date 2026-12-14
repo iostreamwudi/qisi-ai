@@ -5,20 +5,21 @@
  *
  * Designed strictly for the classroom projector / interactive whiteboard extended display:
  *  - ZERO teacher teleprompter / ZERO notes / ZERO timer / ZERO next-slide preview
- *  - Receives 0ms real-time slide sync, step-by-step answer reveals, glowing red laser
- *    pointer, and mirrored chalk/highlighter strokes from the teacher's WPS Presenter Console
+ *  - Supports BOTH `slide` AND `quiz` (随堂检测/测试题) pages with synced step-by-step
+ *    answer reveals, glowing red laser pointer, and mirrored chalk/highlighter strokes
  *    over `BroadcastChannel`.
  */
 
 import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, Maximize2, MonitorPlay } from 'lucide-react';
-import type { Slide } from '@openmaic/dsl';
 import { SlideCanvas, SlideRendererProvider } from '@openmaic/renderer';
 import { extractSlideRevealItems } from '@/lib/qisi/pptx-reveal-animations';
 import {
   createPresenterChannel,
+  type PresentationItem,
   type PresenterSyncMessage,
 } from '@/lib/qisi/presenter-sync';
+import { QuizSlideView } from '@/components/qisi/QuizSlideView';
 import { cn } from '@/lib/utils';
 
 export default function AudienceProjectorPage({
@@ -29,7 +30,7 @@ export default function AudienceProjectorPage({
   const { stageId } = use(params);
   const channelKey = decodeURIComponent(stageId || 'default');
 
-  const [slides, setSlides] = useState<Slide[]>([]);
+  const [items, setItems] = useState<PresentationItem[]>([]);
   const [courseTitle, setCourseTitle] = useState('Qisi AI 课堂投屏');
   const [index, setIndex] = useState(0);
   const [revealedCount, setRevealedCount] = useState(0);
@@ -68,7 +69,16 @@ export default function AudienceProjectorPage({
       const msg = ev.data;
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'SYNC_DECK') {
-        setSlides(msg.slides || []);
+        const nextItems: PresentationItem[] =
+          Array.isArray(msg.items) && msg.items.length > 0
+            ? msg.items
+            : (msg.slides || []).map((slide, i) => ({
+                kind: 'slide' as const,
+                id: slide.id || `slide-${i}`,
+                title: `第 ${i + 1} 页`,
+                slide,
+              }));
+        setItems(nextItems);
         setCourseTitle(msg.courseTitle || 'Qisi AI 课堂投屏');
         setIndex(msg.index ?? 0);
         setRevealedCount(msg.revealedCount ?? 0);
@@ -106,7 +116,6 @@ export default function AudienceProjectorPage({
     };
 
     ch.addEventListener('message', onMsg);
-    // Announce readiness immediately & retry briefly in case presenter just opened us
     const announce = () => ch.postMessage({ type: 'AUDIENCE_READY' } satisfies PresenterSyncMessage);
     announce();
     const t1 = setTimeout(announce, 300);
@@ -136,7 +145,8 @@ export default function AudienceProjectorPage({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const currentSlide = slides[index] ?? null;
+  const currentItem = items[index] ?? null;
+  const currentSlide = currentItem?.kind === 'slide' ? currentItem.slide : null;
   const revealItems = useMemo(
     () => (currentSlide ? extractSlideRevealItems(currentSlide) : []),
     [currentSlide],
@@ -162,35 +172,45 @@ export default function AudienceProjectorPage({
       onMouseMove={bumpHint}
       className="relative flex h-screen w-screen items-center justify-center overflow-hidden bg-black select-none"
     >
-      {currentSlide ? (
+      {currentItem ? (
         <div
           className="relative aspect-video overflow-hidden bg-black shadow-2xl"
           style={{ width: 'min(100vw, calc(100vh * 16 / 9))' }}
         >
-          <SlideRendererProvider slide={currentSlide} classroomSizing>
-            <SlideCanvas slide={currentSlide} canvasPercentage={100} />
-          </SlideRendererProvider>
+          {currentItem.kind === 'slide' ? (
+            <>
+              <SlideRendererProvider slide={currentItem.slide} classroomSizing>
+                <SlideCanvas slide={currentItem.slide} canvasPercentage={100} />
+              </SlideRendererProvider>
 
-          {/* Step-by-step Answer Veils (pure visual mask — controlled by teacher console) */}
-          {revealItems.map((item, stepIdx) => {
-            if (stepIdx < revealedCount) return null;
-            const el = item.element;
-            return (
-              <div
-                key={item.elementId}
-                style={{
-                  left: `${(el.left / 1000) * 100}%`,
-                  top: `${(el.top / 562.5) * 100}%`,
-                  width: `${(('width' in el ? el.width : 300) / 1000) * 100}%`,
-                  height: `${(('height' in el ? el.height : 90) / 562.5) * 100}%`,
-                }}
-                className="pointer-events-none absolute z-20 flex flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-[#0e7490]/45 bg-[#f0fdfa]/96 text-[#0e7490] shadow-sm backdrop-blur-md"
-              >
-                <Eye className="size-5 opacity-75" />
-                <span className="text-[13px] font-semibold">思考中 · 解析即将揭晓</span>
-              </div>
-            );
-          })}
+              {/* Step-by-step Answer Veils (pure visual mask — controlled by teacher console) */}
+              {revealItems.map((item, stepIdx) => {
+                if (stepIdx < revealedCount) return null;
+                const el = item.element;
+                return (
+                  <div
+                    key={item.elementId}
+                    style={{
+                      left: `${(el.left / 1000) * 100}%`,
+                      top: `${(el.top / 562.5) * 100}%`,
+                      width: `${(('width' in el ? el.width : 300) / 1000) * 100}%`,
+                      height: `${(('height' in el ? el.height : 90) / 562.5) * 100}%`,
+                    }}
+                    className="pointer-events-none absolute z-20 flex flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-[#0e7490]/45 bg-[#f0fdfa]/96 text-[#0e7490] shadow-sm backdrop-blur-md"
+                  >
+                    <Eye className="size-5 opacity-75" />
+                    <span className="text-[13px] font-semibold">思考中 · 解析即将揭晓</span>
+                  </div>
+                );
+              })}
+            </>
+          ) : (
+            <QuizSlideView
+              title={currentItem.title}
+              questions={currentItem.questions}
+              revealedCount={revealedCount}
+            />
+          )}
 
           {/* Mirrored Chalk/Highlighter Overlay */}
           <canvas

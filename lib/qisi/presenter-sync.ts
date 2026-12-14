@@ -1,13 +1,29 @@
-import type { Slide } from '@openmaic/dsl';
+import type { QuizQuestion, Slide } from '@openmaic/dsl';
 
 export const PRESENTER_CHANNEL_PREFIX = 'qisi-presenter-v1:';
+
+export type PresentationItem =
+  | {
+      kind: 'slide';
+      id: string;
+      title: string;
+      slide: Slide;
+    }
+  | {
+      kind: 'quiz';
+      id: string;
+      title: string;
+      questions: QuizQuestion[];
+    };
 
 export type PresenterSyncMessage =
   | { type: 'AUDIENCE_READY' }
   | {
       type: 'SYNC_DECK';
       courseTitle: string;
-      slides: Slide[];
+      items: PresentationItem[];
+      /** Legacy fallback for older open audience tabs */
+      slides?: Slide[];
       index: number;
       revealedCount: number;
     }

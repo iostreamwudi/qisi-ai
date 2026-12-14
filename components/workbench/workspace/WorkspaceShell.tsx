@@ -820,11 +820,19 @@ function WorkspaceShellController({ initialPanes }: { readonly initialPanes: Wor
       navigateInBackground((current) => {
         if (current.sessionId !== sessionId) return null;
         attached = true;
-        return withSession(current, null);
+        // Return cleanly to the Home page (clearing both the deleted session and its
+        // associated courseware view so the deleted conversation never stays stuck on screen).
+        return { sessionId: null, courseId: null };
       }, 'push');
-      if (attached) setNewConversationRequested(false);
+      if (attached) {
+        setCourseTabs(NO_COURSE_TABS);
+        persistCourseTabs(NO_COURSE_TABS);
+        setNewConversationRequested(false);
+        setMaterialSeed(null);
+        setComposerReset((value) => value + 1);
+      }
     },
-    [navigateInBackground],
+    [navigateInBackground, persistCourseTabs],
   );
 
   /** A rail destination (the knowledge base, my courses, a host page) takes the main area. */
