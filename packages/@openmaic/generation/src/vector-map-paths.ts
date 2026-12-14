@@ -284,14 +284,16 @@ export function renderWorldMapSvg(params: WorldMapParams): string {
         .join('')
     : '';
 
-  const pinMarkup = params.pins
+  const pinMarkup = (Array.isArray(params.pins) ? params.pins : [])
+    .filter((p) => p && Number.isFinite(Number(p.lon)) && Number.isFinite(Number(p.lat)))
     .map((p) => {
-      const [x, y] = projectWorld(p.lon, p.lat);
+      const [x, y] = projectWorld(Number(p.lon), Number(p.lat));
       const col = p.color || '#D94848';
+      const label = String(p.label ?? (p as { name?: string }).name ?? '').trim() || '标注点';
       return `<g>
         <circle cx="${x}" cy="${y}" r="6" fill="${col}" stroke="#FFFFFF" stroke-width="2"/>
-        <rect x="${x + 8}" y="${y - 11}" width="${Math.max(46, p.label.length * 13 + 12)}" height="20" rx="6" fill="#FFFFFF" fill-opacity="0.94" stroke="${col}" stroke-width="1"/>
-        <text x="${x + 14}" y="${y + 3}" font-size="11.5" font-weight="600" fill="#233442" font-family="'Noto Sans SC', sans-serif">${esc(p.label)}</text>
+        <rect x="${x + 8}" y="${y - 11}" width="${Math.max(46, label.length * 13 + 12)}" height="20" rx="6" fill="#FFFFFF" fill-opacity="0.94" stroke="${col}" stroke-width="1"/>
+        <text x="${x + 14}" y="${y + 3}" font-size="11.5" font-weight="600" fill="#233442" font-family="'Noto Sans SC', sans-serif">${esc(label)}</text>
       </g>`;
     })
     .join('');
@@ -498,14 +500,16 @@ export function renderChinaMapSvg(params: ChinaMapParams): string {
       }).join('')
     : '';
 
-  const pinMarkup = params.pins
+  const pinMarkup = (Array.isArray(params.pins) ? params.pins : [])
+    .filter((p) => p && Number.isFinite(Number(p.lon)) && Number.isFinite(Number(p.lat)))
     .map((p) => {
-      const [x, y] = projectChina(p.lon, p.lat);
+      const [x, y] = projectChina(Number(p.lon), Number(p.lat));
       const col = p.color || '#E05A47';
+      const label = String(p.label ?? (p as { name?: string }).name ?? '').trim() || '标注点';
       return `<g>
         <circle cx="${x}" cy="${y}" r="5.5" fill="${col}" stroke="#FFFFFF" stroke-width="1.8"/>
-        <rect x="${x + 7}" y="${y - 10}" width="${Math.max(44, p.label.length * 12.5 + 12)}" height="19" rx="5" fill="#FFFFFF" fill-opacity="0.94" stroke="${col}" stroke-width="1"/>
-        <text x="${x + 13}" y="${y + 3}" font-size="11" font-weight="600" fill="#233442" font-family="'Noto Sans SC', sans-serif">${esc(p.label)}</text>
+        <rect x="${x + 7}" y="${y - 10}" width="${Math.max(44, label.length * 12.5 + 12)}" height="19" rx="5" fill="#FFFFFF" fill-opacity="0.94" stroke="${col}" stroke-width="1"/>
+        <text x="${x + 13}" y="${y + 3}" font-size="11" font-weight="600" fill="#233442" font-family="'Noto Sans SC', sans-serif">${esc(label)}</text>
       </g>`;
     })
     .join('');

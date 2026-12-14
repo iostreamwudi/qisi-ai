@@ -35,6 +35,7 @@ import { checkScenesAgainstSkill } from './skills';
 import { interactiveRuntimeFeedback } from './interactive-runtime';
 import { mayNameAPoolAsset } from '@/lib/media/media-placeholder';
 import { isMediaPlaceholder } from '@/lib/store/media-generation';
+import { generateSeedreamIllustration } from '@/lib/qisi/seedream-illustrator';
 import { createLogger } from '@/lib/logger';
 
 const MAX_GENERATE_SCENE_MEDIA = 8;
@@ -526,6 +527,10 @@ export function buildGenerationTools(deps: GenerationToolDeps): AgentTool<never,
           agents,
           languageDirective: doc.stage.languageDirective ?? '',
           allowProceduralSkill: true,
+          userRequirements: {
+            requirement: `${doc.stage.name ?? ''} ${doc.stage.description ?? ''}`.trim(),
+          },
+          generateIllustration: generateSeedreamIllustration,
           ...(assignedImages.length ? { assignedImages, imageMapping } : {}),
           ...(params.instruction ? { editDirective: params.instruction } : {}),
           ...(baseline ? { baselineContent: baseline } : {}),

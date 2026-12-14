@@ -77,3 +77,19 @@ export type {
   UnitCircleParams,
   WorldMapParams,
 } from './qisi-svg-widgets.js';
+export {
+  pickSceneIllustrationId,
+  renderSceneIllustrationDataUrl,
+  renderSceneIllustrationSvg,
+} from './qisi-scene-illustrations.js';
+export type { SceneIllustrationId } from './qisi-scene-illustrations.js';
+export {
+  compileAwardSlideSpec,
+  isAwardSlideSpec,
+} from './k12-award-slide-compiler.js';
+export type {
+  AwardSlideSpec,
+  AwardTemplateId,
+  CompileAwardSlideOptions,
+  GradeBand,
+} from './k12-award-slide-compiler.js';

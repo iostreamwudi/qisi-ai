@@ -166,3 +166,20 @@ export type {
   SlideVisualThemePreference,
   StickerEntry,
 } from './slide-visual-themes.js';
+export {
+  pickSceneIllustrationId,
+  renderSceneIllustrationDataUrl,
+  renderSceneIllustrationSvg,
+} from './qisi-scene-illustrations.js';
+export type { SceneIllustrationId } from './qisi-scene-illustrations.js';
+export {
+  AWARD_SLIDE_TEMPLATES_PROMPT,
+  compileAwardSlideSpec,
+  isAwardSlideSpec,
+} from './k12-award-slide-compiler.js';
+export type {
+  AwardSlideSpec,
+  AwardTemplateId,
+  CompileAwardSlideOptions,
+  GradeBand,
+} from './k12-award-slide-compiler.js';

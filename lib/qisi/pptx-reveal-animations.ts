@@ -24,34 +24,86 @@ function stripHtml(html: string): string {
 }
 
 export function extractSlideRevealItems(slide: Slide): RevealItem[] {
-  const items: RevealItem[] = [];
+  const grouped = new Map<
+    number,
+    {
+      elementId: string;
+      stepOrder: number;
+      label: string;
+      minLeft: number;
+      minTop: number;
+      maxRight: number;
+      maxBottom: number;
+      primaryElement: PPTElement;
+    }
+  >();
+
+  let autoOrder = 100;
   for (const el of slide.elements) {
     const id = el.id || '';
     const explicitMatch = /^qisi-reveal-(\d+)/i.exec(id);
+    let stepOrder: number | null = null;
+    const text =
+      el.type === 'text'
+        ? stripHtml(el.content || '')
+        : el.type === 'shape' && el.text?.content
+          ? stripHtml(el.text.content)
+          : '';
+
     if (explicitMatch) {
-      const stepOrder = Number(explicitMatch[1]) || items.length + 1;
-      const text = el.type === 'text' ? stripHtml(el.content || '') : '';
-      items.push({
-        elementId: id,
+      stepOrder = Number(explicitMatch[1]) || 1;
+    } else if (el.type === 'text') {
+      if (/^(?:✅\s*)?(?:【?(?:参考答案|标准答案|规范解答|规范解析|答案解析)】?|🎯\s*参考答案)/.test(text)) {
+        stepOrder = autoOrder++;
+      }
+    }
+
+    if (stepOrder === null) continue;
+
+    const w = 'width' in el && typeof el.width === 'number' ? el.width : 300;
+    const h = 'height' in el && typeof el.height === 'number' ? el.height : 90;
+    const left = el.left ?? 0;
+    const top = el.top ?? 0;
+    const right = left + w;
+    const bottom = top + h;
+
+    const existing = grouped.get(stepOrder);
+    if (!existing) {
+      grouped.set(stepOrder, {
+        elementId: id || `reveal-step-${stepOrder}`,
         stepOrder,
         label: text.slice(0, 14) || `第 ${stepOrder} 步解析`,
-        element: el,
+        minLeft: left,
+        minTop: top,
+        maxRight: right,
+        maxBottom: bottom,
+        primaryElement: el,
       });
-      continue;
-    }
-    if (el.type === 'text') {
-      const plain = stripHtml(el.content || '');
-      if (/^(?:✅\s*)?(?:【?(?:参考答案|标准答案|规范解答|规范解析|答案解析)】?|🎯\s*参考答案)/.test(plain)) {
-        items.push({
-          elementId: id,
-          stepOrder: 100 + items.length,
-          label: plain.slice(0, 14) || '参考答案',
-          element: el,
-        });
+    } else {
+      existing.minLeft = Math.min(existing.minLeft, left);
+      existing.minTop = Math.min(existing.minTop, top);
+      existing.maxRight = Math.max(existing.maxRight, right);
+      existing.maxBottom = Math.max(existing.maxBottom, bottom);
+      if (existing.label.startsWith('第 ') && text) {
+        existing.label = text.slice(0, 14);
       }
     }
   }
-  return items.sort((a, b) => a.stepOrder - b.stepOrder);
+
+  return Array.from(grouped.values())
+    .sort((a, b) => a.stepOrder - b.stepOrder)
+    .map((group) => ({
+      elementId: group.elementId,
+      stepOrder: group.stepOrder,
+      label: group.label,
+      element: {
+        ...group.primaryElement,
+        left: group.minLeft,
+        top: group.minTop,
+        width: Math.max(40, group.maxRight - group.minLeft),
+        height: Math.max(30, group.maxBottom - group.minTop),
+      } as PPTElement,
+    }));
 }
 
 function buildClickAppearTimingXml(spids: number[]): string {

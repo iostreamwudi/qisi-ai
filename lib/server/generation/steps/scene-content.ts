@@ -24,6 +24,7 @@ import { resolveVocationalActive } from '@/lib/config/feature-flags';
 import { MAX_VISION_IMAGES } from '@/lib/constants/generation';
 import { sortDocumentImagesForVision } from '@/lib/document/bundle';
 import { generatePBLV2Project } from '@/lib/pbl/v2/agents/planner';
+import { generateSeedreamIllustration } from '@/lib/qisi/seedream-illustrator';
 
 import {
   StepRefusal,
@@ -258,6 +259,7 @@ export async function generateSceneContent(
     languageDirective,
     targetLanguage: input.targetLanguage || undefined,
     userRequirements: requirements,
+    generateIllustration: generateSeedreamIllustration,
     allowProceduralSkill: vocationalActive,
     ...(effectiveOutline.type === 'pbl'
       ? {

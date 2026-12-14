@@ -41,7 +41,13 @@ import {
   detectSlideIntegrityIssues,
   sanitizeSlideElements,
 } from './slide-layout-sanitizer.js';
-import { resolveStickerReference } from './slide-visual-themes.js';
+import { resolveStickerReference, type SlideVisualThemeId } from './slide-visual-themes.js';
+import {
+  AWARD_SLIDE_TEMPLATES_PROMPT,
+  compileAwardSlideSpec,
+  isAwardSlideSpec,
+  type GradeBand,
+} from './k12-award-slide-compiler.js';
 import {
   buildCourseContext,
   formatAgentsForPrompt,
@@ -130,6 +136,17 @@ export interface SceneContentOptions {
   baselineContent?: GeneratedSlideContent;
   /** Optional host fallback for the app-only loop planner. */
   pblLoopFallback?: (input: PBLPlannerV2Input) => Promise<PBLProject>;
+  /**
+   * Optional AI illustration generator (e.g. Volcengine Agent Plan Seedream 5.0 Flash)
+   * invoked by the v3.0 Award-Winning K12 Slide Compiler for hero/scenario/poetry slides.
+   */
+  generateIllustration?: (opts: {
+    prompt: string;
+    gradeBand?: GradeBand;
+    aspect?: '16:9' | '4:3' | '3:4';
+  }) => Promise<string | null>;
+  /** Optional explicit visual theme override for the Award Slide Compiler. */
+  preferredThemeId?: SlideVisualThemeId;
   onFailure?: (failure: SceneContentFailure) => void;
   logger?: GenerationLogger;
 }
@@ -311,6 +328,11 @@ export async function generateSceneContent(
         baselineContent,
         log,
         options.onFailure,
+        {
+          userRequirements,
+          generateIllustration: options.generateIllustration,
+          preferredThemeId: options.preferredThemeId,
+        },
       );
     case 'quiz':
       return generateQuizContent(outline, aiCall, languageDirective, log, options.onFailure);
@@ -711,6 +733,7 @@ async function generateSlideContent(
   baselineContent?: GeneratedSlideContent,
   log: GenerationLogger = noopGenerationLogger,
   onFailure?: (failure: SceneContentFailure) => void,
+  awardOptions?: Pick<SceneContentOptions, 'userRequirements' | 'generateIllustration' | 'preferredThemeId'>,
 ): Promise<GeneratedSlideContent | null> {
   // Build assigned images description for the prompt
   let assignedImagesText = '无可用图片，禁止插入任何 image 元素';
@@ -915,13 +938,61 @@ async function generateSlideContent(
     return depth !== 0;
   };
 
-  const fullSystemPrompt = `${prompts.system}${qisiK12BlueprintRules}`;
-  let response = await aiCall(fullSystemPrompt, userPrompt, visionImages);
-  let generatedData = parseJsonResponse<GeneratedSlideData>(response);
+  const isEditMode = Boolean(editDirective || baselineContent);
+  const fullSystemPrompt = isEditMode
+    ? `${prompts.system}${qisiK12BlueprintRules}`
+    : `${prompts.system}${AWARD_SLIDE_TEMPLATES_PROMPT}${qisiK12BlueprintRules}`;
 
-  // Truncation / Blank-Card Quality Gate: if the raw JSON was truncated mid-stream OR
-  // sanitized elements contain blank unlabelled cards, automatically retry ONCE with
-  // a strict compact-element recovery prompt so half-finished slides NEVER reach the canvas!
+  const gradeHintText = [
+    outline.title,
+    outline.description,
+    outline.design || '',
+    awardOptions?.userRequirements?.requirement || '',
+  ].join(' ');
+
+  const compileParsedResponse = async (raw: unknown): Promise<GeneratedSlideData | null> => {
+    if (!raw || typeof raw !== 'object') return null;
+    if (isAwardSlideSpec(raw)) {
+      let resolvedImageSrc: string | null = null;
+      const wantsAiArt =
+        Boolean(raw.imagePrompt?.trim()) &&
+        typeof awardOptions?.generateIllustration === 'function' &&
+        (raw.template === 'hero_cover' ||
+          raw.template === 'scenario_hook' ||
+          raw.template === 'poetry_reading' ||
+          raw.template === 'experiment_inquiry');
+      if (wantsAiArt && awardOptions?.generateIllustration && raw.imagePrompt) {
+        try {
+          resolvedImageSrc = await awardOptions.generateIllustration({
+            prompt: raw.imagePrompt,
+            gradeBand: raw.gradeBand,
+            aspect: raw.template === 'hero_cover' ? '3:4' : '4:3',
+          });
+        } catch (err) {
+          log.warn(
+            `Award illustration generation failed for "${outline.title}", using SVG fallback: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+      log.debug(
+        `Compiled v3.0 AwardSlideSpec (${raw.template}) for "${outline.title}"${resolvedImageSrc ? ' [Seedream artwork]' : ' [SVG artwork]'}`,
+      );
+      return compileAwardSlideSpec(raw, {
+        resolvedImageSrc,
+        gradeHint: gradeHintText,
+        preferredThemeId: awardOptions?.preferredThemeId,
+        pageOrder: outline.order,
+      });
+    }
+    return raw as GeneratedSlideData;
+  };
+
+  let response = await aiCall(fullSystemPrompt, userPrompt, visionImages);
+  let generatedData = await compileParsedResponse(parseJsonResponse<unknown>(response));
+
+  // Truncation / Blank-Card / Formula Quality Gate: if the raw JSON was truncated mid-stream OR
+  // sanitized elements contain blank unlabelled cards / corrupted formulas, automatically retry ONCE
+  // with a strict Award-Template / compact recovery prompt so half-finished slides NEVER reach the canvas!
   const needsIntegrityRetry = (() => {
     if (!generatedData || !Array.isArray(generatedData.elements) || generatedData.elements.length === 0) {
       return 'empty_or_unparseable';
@@ -938,18 +1009,20 @@ async function generateSlideContent(
 
   if (needsIntegrityRetry) {
     log.warn(
-      `Slide integrity gate triggered (${needsIntegrityRetry}) for "${outline.title}" — retrying once with compact schema`,
+      `Slide integrity gate triggered (${needsIntegrityRetry}) for "${outline.title}" — retrying once with award-template recovery`,
     );
     const retryPrompt =
       `${userPrompt}\n\n【⚠️ 自动质检重试指令】\n` +
       `你上一次生成的 JSON 触发了质量门禁（原因：${needsIntegrityRetry}），出现了截断、空白卡片或 LaTeX 公式损坏！\n` +
       `本次必须严格遵守：\n` +
-      `1. 整页元素总数严格控制在 10–16 个以内，保证 JSON 100% 完整闭合；\n` +
-      `2. 每一张卡片都必须有清晰完整的标题与正文，绝不允许出现空卡片或只有编号没有文字的残缺卡片；\n` +
-      `3. 所有公式中的反斜杠在 JSON 内必须双写（如 \\\\frac{2t}{1+t^2}、\\\\theta、\\\\times），独立大公式用 type:"latex"，行内公式用 $...$ 或 <span data-inline-math="...">；\n` +
-      `4. 若需要单位圆、坐标系、流程图或受力图，直接用单个 image 元素调用 src="widget:unit_circle" 或 widget:{kind:"formula_flowchart",params:{...}}，严禁用几十根 line 手拼！`;
+      (isEditMode
+        ? `1. 整页元素总数严格控制在 10–16 个以内，保证 JSON 100% 完整闭合；\n`
+        : `1. 直接输出语义版式 JSON（顶层写 "mode": "award_template" 与合适的 "template" 如 scenario_hook / step_blackboard / concept_deconstruct / misconception_clinic / worked_example_reveal / diagram_deep_dive / summary_mindmap），不要手写几十个底层坐标对象！\n`) +
+      `2. 每一张卡片都必须有清晰完整的标题与正文，绝不允许出现空卡片；\n` +
+      `3. 所有公式中的反斜杠在 JSON 内必须双写（如 \\\\frac{2t}{1+t^2}、\\\\theta、\\\\times）；\n` +
+      `4. 仅返回纯 JSON 对象，不要附加 markdown 以外的说明文字！`;
     const retryResponse = await aiCall(fullSystemPrompt, retryPrompt, visionImages);
-    const retryData = parseJsonResponse<GeneratedSlideData>(retryResponse);
+    const retryData = await compileParsedResponse(parseJsonResponse<unknown>(retryResponse));
     if (retryData && Array.isArray(retryData.elements) && retryData.elements.length > 0) {
       response = retryResponse;
       generatedData = retryData;
@@ -1016,18 +1089,25 @@ async function generateSlideContent(
   );
   log.debug(`After video reference normalization: ${videoNormalizedElements.length} elements`);
 
-  // Process elements, assign unique IDs
-  const processedElements: PPTElement[] = videoNormalizedElements.map((el) => ({
-    ...el,
-    id: `${el.type}_${nanoid(8)}`,
-    // Ordinary text was reset above; recovered shape labels retain their angle.
-    rotate:
-      (el.type === 'shape' || el.type === 'text') &&
-      typeof el.rotate === 'number' &&
-      Number.isFinite(el.rotate)
-        ? el.rotate
-        : 0,
-  })) as PPTElement[];
+  // Process elements, assign unique IDs while PRESERVING `qisi-reveal-N` prefixes
+  // so Classroom Fullscreen, Dual-Screen Presenter & PPTX OOXML click animations work!
+  const processedElements: PPTElement[] = videoNormalizedElements.map((el) => {
+    const rawId = typeof (el as Record<string, unknown>).id === 'string'
+      ? String((el as Record<string, unknown>).id)
+      : '';
+    const revealMatch = /^(qisi-reveal-\d+)/i.exec(rawId);
+    return {
+      ...el,
+      id: revealMatch ? `${revealMatch[1]}-${nanoid(5)}` : `${el.type}_${nanoid(8)}`,
+      // Ordinary text was reset above; recovered shape labels retain their angle.
+      rotate:
+        (el.type === 'shape' || el.type === 'text') &&
+        typeof el.rotate === 'number' &&
+        Number.isFinite(el.rotate)
+          ? el.rotate
+          : 0,
+    };
+  }) as PPTElement[];
 
   // Process background
   let background: SlideBackground | undefined;
