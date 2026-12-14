@@ -263,6 +263,44 @@ export function collectUnresolvedMediaPlaceholders(scene: Scene): UnresolvedMedi
   return placeholders;
 }
 
+function actionContextForOrder(
+  scenes: readonly Scene[],
+  outlineList: unknown,
+  order: number,
+  currentTitle: string,
+): SceneGenerationContext {
+  const ordered = [...scenes].sort((a, b) => a.order - b.order);
+  const rawOutlines = Array.isArray(outlineList)
+    ? (outlineList as Array<{ title?: string; order?: number }>)
+    : [];
+  const totalPages = Math.max(ordered.length, rawOutlines.length, order);
+  const titleByOrder = new Map<number, string>();
+  for (const item of rawOutlines) {
+    if (item && typeof item.order === 'number' && typeof item.title === 'string') {
+      titleByOrder.set(item.order, item.title);
+    }
+  }
+  for (const sc of ordered) {
+    titleByOrder.set(sc.order, sc.title);
+  }
+  titleByOrder.set(order, currentTitle);
+  const allTitles: string[] = [];
+  for (let i = 1; i <= totalPages; i += 1) {
+    allTitles.push(titleByOrder.get(i) ?? `第 ${i} 页`);
+  }
+  const previous = ordered.find((sc) => sc.order === order - 1);
+  return {
+    pageIndex: Math.max(1, order),
+    totalPages,
+    allTitles,
+    previousSpeeches: (previous?.actions ?? [])
+      .filter((action) => action.type === 'speech')
+      .map((action) => action.text)
+      .filter(Boolean)
+      .slice(-3),
+  };
+}
+
 function actionContext(scenes: readonly Scene[], current: Scene): SceneGenerationContext {
   const ordered = [...scenes].sort((a, b) => a.order - b.order);
   const index = ordered.findIndex((scene) => scene.id === current.id);
@@ -543,6 +581,7 @@ export function buildGenerationTools(deps: GenerationToolDeps): AgentTool<never,
       }
       const actions = filterKnownActions(
         await actionGenerator(outline, content, aiCallFor('scene-actions'), {
+          ctx: actionContextForOrder(doc.scenes, doc.outline, params.order, title),
           agents,
           languageDirective: doc.stage.languageDirective ?? '',
         }),

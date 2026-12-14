@@ -235,7 +235,14 @@ export function Roundtable({
   const stageScenes = useStageStore((s) => s.scenes);
   const stageCurrentSceneId = useStageStore((s) => s.currentSceneId);
   const currentSceneObj =
-    stageScenes.find((sc) => sc.id === stageCurrentSceneId) ?? stageScenes[0];
+    stageScenes.find((sc) => sc.id === stageCurrentSceneId) ??
+    stageScenes[currentSceneIndex] ??
+    stageScenes[0];
+  const activeSceneIdx = currentSceneObj
+    ? Math.max(0, stageScenes.findIndex((sc) => sc.id === currentSceneObj.id))
+    : Math.max(0, currentSceneIndex);
+  const activePageNum = activeSceneIdx + 1;
+  const totalPagesCount = Math.max(stageScenes.length, scenesCount, 1);
   const currentSceneSpeeches = (currentSceneObj?.actions ?? [])
     .filter(
       (a): a is SpeechAction =>
@@ -373,6 +380,13 @@ export function Roundtable({
     },
     [scheduleUserMessageClear],
   );
+
+  // Reset teleprompter scroll position immediately when switching slides
+  useEffect(() => {
+    if (bubbleScrollRef.current) {
+      bubbleScrollRef.current.scrollTop = 0;
+    }
+  }, [currentSceneObj?.id]);
 
   // Auto-scroll bubble: keep latest streaming text visible during live/discussion flow
   useEffect(() => {
@@ -1794,17 +1808,27 @@ export function Roundtable({
                         <div className="relative px-5 pt-2.5 pb-3 rounded-2xl text-[14.5px] leading-[1.82] border w-full max-w-[1040px] flex flex-col min-h-[var(--dock-bubble-min,118px)] max-h-[var(--dock-bubble-max,196px)] bg-white/95 dark:bg-gray-900/95 border-stone-200/90 dark:border-gray-700/70 shadow-xs text-stone-700 dark:text-gray-200">
                           <div className="flex items-center justify-between gap-3 mb-2 shrink-0 border-b border-stone-100 dark:border-gray-800 pb-1.5">
                             <div className="flex items-center gap-2 min-w-0">
-                              <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#0e7490] shrink-0" />
-                              <span className="text-[12.5px] font-semibold text-[#0e7490] dark:text-cyan-400">
-                                教师逐字授课稿
+                              <span className="inline-flex shrink-0 items-center px-2 py-0.5 rounded-full bg-[#0e7490] text-white text-[11px] font-semibold tabular-nums">
+                                第 {activePageNum} / {totalPagesCount} 页
+                              </span>
+                              {currentSceneObj?.title && (
+                                <span
+                                  className="text-[12.5px] font-semibold text-stone-800 dark:text-gray-100 truncate max-w-[260px]"
+                                  title={currentSceneObj.title}
+                                >
+                                  {currentSceneObj.title}
+                                </span>
+                              )}
+                              <span className="text-[12px] font-medium text-[#0e7490] dark:text-cyan-400 shrink-0">
+                                逐字授课稿
                               </span>
                               {paragraphs.length > 0 && (
-                                <span className="text-[11px] text-stone-400 dark:text-gray-500 tabular-nums">
+                                <span className="text-[11px] text-stone-400 dark:text-gray-500 tabular-nums shrink-0">
                                   共 {paragraphs.length} 段 · 约 {totalChars} 字
                                 </span>
                               )}
                               {activeIndex >= 0 && engineMode === 'playing' && (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-cyan-50 dark:bg-cyan-950/60 text-[10.5px] font-medium text-[#0e7490] dark:text-cyan-300">
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-cyan-50 dark:bg-cyan-950/60 text-[10.5px] font-medium text-[#0e7490] dark:text-cyan-300 shrink-0">
                                   正在演示第 {activeIndex + 1} 段
                                 </span>
                               )}
@@ -1876,13 +1900,13 @@ export function Roundtable({
                                     {paragraphs.length > 1 && (
                                       <span
                                         className={cn(
-                                          'inline-flex items-center justify-center min-w-[20px] h-[18px] px-1 mr-2 rounded-md text-[10.5px] font-semibold align-middle tabular-nums',
+                                          'inline-flex items-center justify-center min-w-[28px] h-[19px] px-1.5 mr-2 rounded-md text-[10.5px] font-semibold align-middle tabular-nums',
                                           isActive
                                             ? 'bg-[#0e7490] text-white'
                                             : 'bg-stone-100 text-[#0e7490] dark:bg-gray-800 dark:text-cyan-300',
                                         )}
                                       >
-                                        {String(idx + 1).padStart(2, '0')}
+                                        段{idx + 1}
                                       </span>
                                     )}
                                     <span>{para}</span>

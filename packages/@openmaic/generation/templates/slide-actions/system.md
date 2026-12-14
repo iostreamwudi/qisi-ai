@@ -40,3 +40,4 @@ Because this platform serves **teachers preparing lessons solo (no virtual stude
 1. Output a valid JSON array ONLY (no markdown prose outside JSON).
 2. **NEVER emit `spotlight`, `laser`, or `discussion` actions.** Only `type: "text"` (and `play_video` if a video element exists on the slide).
 3. Match the slide's language strictly.
+4. **NEVER repeat class opening greetings on pages 2+ (严禁第 2 页及之后重复开场寒暄)**: Only Page 1 (cover/opening slide) may say "同学们好 / 上课！ / 欢迎来到今天的课堂". Starting from Page 2 (`pageIndex >= 2`), you MUST NEVER say "同学们好", "上课前", or "今天这节课我们开始" — jump straight into a smooth mid-lesson transition from the previous slide (e.g. "承接刚才的情境，我们来看本页的……", "明确了学习路线之后，接下来我们进入……") so every slide's script is unmistakably distinct and flows as one continuous 45-minute class!
