@@ -21,6 +21,7 @@ import type { LessonPlanRecord } from '@/lib/qisi/lesson-prep-types';
 import { cn } from '@/lib/utils/cn';
 import { BookMarked } from 'lucide-react';
 import { TeacherProfileDialog, useTeacherProfile } from '@/components/qisi/TeacherProfileDialog';
+import { AccountSyncButton } from '@/components/qisi/AccountAuthDialog';
 import { TextbookInlinePicker, type TextbookValue } from '@/components/qisi/TextbookSelector';
 
 const CLASSROOM_PRESETS = [
@@ -218,6 +219,7 @@ export function WorkspaceHome({
                 <BookMarked className="size-3" />
                 <span>{profileSummary ? `备课档案：${profileSummary}` : '设置备课档案'}</span>
               </button>
+              <AccountSyncButton />
               {teacherProfile.presets && teacherProfile.presets.length > 1 ? (
                 <div className="flex flex-wrap items-center gap-1">
                   {teacherProfile.presets.map((preset) => {

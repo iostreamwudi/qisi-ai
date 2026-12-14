@@ -21,6 +21,20 @@ export async function register(): Promise<void> {
     await import('@/lib/server/database-password-warning');
   warnIfDefaultDatabasePasswordIsPublished();
 
+  // Register Qisi lightweight teacher account authentication alongside anonymous
+  // fallback so teachers can keep zero-friction trial AND sign in across PCs.
+  if (
+    !process.env.PERSISTENCE_SHARED_OWNER_ID?.trim() &&
+    process.env.OWNER_SINGLE_USER?.trim() !== 'true'
+  ) {
+    const { configureOwnerAuthentication } = await import('@/lib/server/identity/registry');
+    const { qisiAccountAuthMethod } = await import('@/lib/qisi/auth-db');
+    configureOwnerAuthentication({
+      methods: [qisiAccountAuthMethod],
+      anonymousFallback: true,
+    });
+  }
+
   // A boot that fails here must stop the process. Next.js logs a throw from
   // `register` as "Failed to prepare server" but keeps listening and answers
   // every request with a 500, so the throw alone leaves a deployment that

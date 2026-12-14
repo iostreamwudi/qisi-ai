@@ -9,6 +9,11 @@ import {
   type TeachingPreset,
 } from './teacher-profile-types';
 import { inferStageFromSubjectOrGrade } from './textbook-catalog';
+import {
+  normalizeClassDifficulty,
+  type ClassDifficultyId,
+  type SchoolDocxTemplate,
+} from './k12-production-specs';
 
 const globalForQisiPg = globalThis as typeof globalThis & {
   __qisiLessonPool?: Pool;
@@ -56,6 +61,12 @@ async function ensureProfileSchema(): Promise<Pool | null> {
       await pool.query(
         `ALTER TABLE qisi_teacher_profiles ADD COLUMN IF NOT EXISTS presets JSONB NOT NULL DEFAULT '[]'::jsonb;`,
       );
+      await pool.query(
+        `ALTER TABLE qisi_teacher_profiles ADD COLUMN IF NOT EXISTS class_difficulty TEXT NOT NULL DEFAULT 'standard';`,
+      );
+      await pool.query(
+        `ALTER TABLE qisi_teacher_profiles ADD COLUMN IF NOT EXISTS school_template JSONB;`,
+      );
     })().catch((err) => {
       globalForQisiPg.__qisiProfileSchemaReady = undefined;
       throw err;
@@ -76,6 +87,8 @@ interface ProfileRow {
   teaching_style: string;
   active_preset_id?: string | null;
   presets?: unknown;
+  class_difficulty?: string | null;
+  school_template?: unknown;
   updated_at: Date | string;
 }
 
@@ -139,6 +152,10 @@ function mapProfileRow(row: ProfileRow): TeacherProfile {
   }
 
   const active = presets.find((p) => p.id === activePresetId) ?? presets[0];
+  const schoolTemplate =
+    row.school_template && typeof row.school_template === 'object'
+      ? (row.school_template as SchoolDocxTemplate)
+      : null;
 
   return {
     displayName: row.display_name ?? '',
@@ -148,6 +165,10 @@ function mapProfileRow(row: ProfileRow): TeacherProfile {
     textbookVolume: active ? active.textbookVolume : (row.textbook_volume ?? ''),
     classProfile: active ? active.classProfile : (row.class_profile ?? ''),
     teachingStyle: active ? active.teachingStyle : (row.teaching_style ?? ''),
+    classDifficulty: normalizeClassDifficulty(
+      active?.classDifficulty ?? row.class_difficulty ?? 'standard',
+    ),
+    schoolTemplate,
     activePresetId: active ? active.id : activePresetId,
     presets,
     updatedAt: new Date(row.updated_at).toISOString(),
@@ -216,12 +237,16 @@ export async function upsertTeacherProfile(
   const resolvedClass = active ? active.classProfile : clean(input.classProfile, 500);
   const resolvedStyle = active ? active.teachingStyle : clean(input.teachingStyle, 200);
   const resolvedActiveId = active ? active.id : activePresetId;
+  const resolvedDifficulty: ClassDifficultyId = normalizeClassDifficulty(
+    active?.classDifficulty ?? input.classDifficulty,
+  );
+  const hasSchoolTemplate = input.schoolTemplate !== undefined;
 
   const res = await pool.query<ProfileRow>(
     `INSERT INTO qisi_teacher_profiles (
       owner_id, display_name, subject, grade_level, textbook_version, textbook_volume,
-      class_profile, teaching_style, active_preset_id, presets, updated_at
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, NOW())
+      class_profile, teaching_style, active_preset_id, presets, class_difficulty, school_template, updated_at
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12::jsonb, NOW())
     ON CONFLICT (owner_id) DO UPDATE SET
       display_name = EXCLUDED.display_name,
       subject = EXCLUDED.subject,
@@ -232,6 +257,8 @@ export async function upsertTeacherProfile(
       teaching_style = EXCLUDED.teaching_style,
       active_preset_id = EXCLUDED.active_preset_id,
       presets = EXCLUDED.presets,
+      class_difficulty = EXCLUDED.class_difficulty,
+      school_template = CASE WHEN $13::boolean THEN EXCLUDED.school_template ELSE qisi_teacher_profiles.school_template END,
       updated_at = NOW()
     RETURNING *`,
     [
@@ -245,9 +272,23 @@ export async function upsertTeacherProfile(
       resolvedStyle,
       resolvedActiveId,
       JSON.stringify(presets),
+      resolvedDifficulty,
+      hasSchoolTemplate && input.schoolTemplate ? JSON.stringify(input.schoolTemplate) : null,
+      hasSchoolTemplate,
     ],
   );
   return mapProfileRow(res.rows[0]);
+}
+
+export async function saveTeacherSchoolTemplate(
+  ownerId: string,
+  template: SchoolDocxTemplate | null,
+): Promise<TeacherProfile> {
+  const existing = await getTeacherProfile(ownerId);
+  return upsertTeacherProfile(ownerId, {
+    ...existing,
+    schoolTemplate: template,
+  });
 }
 
 /**

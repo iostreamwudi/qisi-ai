@@ -1,4 +1,10 @@
 import { UNIVERSAL_TEXTBOOK } from './textbook-catalog';
+import {
+  CLASS_DIFFICULTY_SPECS,
+  normalizeClassDifficulty,
+  type ClassDifficultyId,
+  type SchoolDocxTemplate,
+} from './k12-production-specs';
 
 export interface TeachingPreset {
   readonly id: string;
@@ -10,6 +16,7 @@ export interface TeachingPreset {
   readonly textbookVolume: string;
   readonly classProfile: string;
   readonly teachingStyle: string;
+  readonly classDifficulty?: ClassDifficultyId;
 }
 
 export interface TeacherProfile {
@@ -20,6 +27,8 @@ export interface TeacherProfile {
   readonly textbookVolume?: string;
   readonly classProfile: string;
   readonly teachingStyle: string;
+  readonly classDifficulty?: ClassDifficultyId;
+  readonly schoolTemplate?: SchoolDocxTemplate | null;
   readonly activePresetId?: string;
   readonly presets?: readonly TeachingPreset[];
   readonly updatedAt?: string;
@@ -33,6 +42,8 @@ export const EMPTY_TEACHER_PROFILE: TeacherProfile = {
   textbookVolume: '',
   classProfile: '',
   teachingStyle: '',
+  classDifficulty: 'standard',
+  schoolTemplate: null,
   activePresetId: '',
   presets: [],
 };
@@ -76,6 +87,10 @@ export function formatTeacherProfilePromptBlock(profile: TeacherProfile | null |
     );
   }
   if (profile.classProfile.trim()) lines.push(`- 班级学情画像：${profile.classProfile.trim()}`);
+  if (profile.classDifficulty && profile.classDifficulty !== 'standard') {
+    const diffSpec = CLASS_DIFFICULTY_SPECS[normalizeClassDifficulty(profile.classDifficulty)];
+    lines.push(`- 默认授课班型难度：${diffSpec.label}（${diffSpec.summary}）`);
+  }
   if (profile.teachingStyle.trim()) lines.push(`- 偏好授课风格：${profile.teachingStyle.trim()}`);
 
   const otherPresets = (profile.presets ?? []).filter(

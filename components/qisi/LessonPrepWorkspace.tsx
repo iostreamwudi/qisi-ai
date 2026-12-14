@@ -39,6 +39,18 @@ import { exportLessonPlanDocx } from '@/lib/qisi/export-lesson-docx';
 import { useTeacherProfile } from './TeacherProfileDialog';
 import { TextbookInlinePicker, type TextbookValue } from './TextbookSelector';
 import { SlideStyleChip, buildSlideStylePromptPrefix } from './SlideStyleControls';
+import {
+  ClassDifficultyChip,
+  SectionAiRewriteTrigger,
+  WordExportMenu,
+  type RewriteSectionKey,
+} from './LessonProductionControls';
+import type {
+  ClassDifficultyId,
+  SchoolDocxTemplate,
+  UploadedMaterialIntent,
+  WordExportTemplateId,
+} from '@/lib/qisi/k12-production-specs';
 import type { SlideVisualThemePreference } from '@openmaic/generation/browser';
 import {
   formatTextbookFullLabel,
@@ -117,8 +129,20 @@ export function LessonPrepWorkspace() {
   });
   const [notes, setNotes] = useState('');
   const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [createDifficulty, setCreateDifficulty] = useState<ClassDifficultyId>('standard');
+  const [materialIntent, setMaterialIntent] = useState<UploadedMaterialIntent>('textbook_page');
+  const [pastedImageDataUrl, setPastedImageDataUrl] = useState<string>('');
   const [generating, setGenerating] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Per-section AI local rewrite non-destructive preview state
+  const [pendingRewrite, setPendingRewrite] = useState<{
+    section: RewriteSectionKey;
+    preview: unknown;
+    summary: string;
+  } | null>(null);
+  const [applyingRewrite, setApplyingRewrite] = useState(false);
+  const [schoolTemplate, setSchoolTemplate] = useState<SchoolDocxTemplate | null>(null);
 
   // Cross-edition adaptation modal state (同课异构 · 一键换版本重构)
   const [adaptOpen, setAdaptOpen] = useState(false);
@@ -144,6 +168,10 @@ export function LessonPrepWorkspace() {
   useEffect(() => {
     if (teacherProfile.subject) setSubject(teacherProfile.subject);
     if (teacherProfile.gradeLevel) setGradeLevel(teacherProfile.gradeLevel);
+    if (teacherProfile.classDifficulty) setCreateDifficulty(teacherProfile.classDifficulty);
+    if (teacherProfile.schoolTemplate !== undefined) {
+      setSchoolTemplate(teacherProfile.schoolTemplate ?? null);
+    }
     if (teacherProfile.textbookVersion || teacherProfile.textbookVolume) {
       setCreateTextbook((prev) => ({
         ...prev,
@@ -153,6 +181,8 @@ export function LessonPrepWorkspace() {
     }
   }, [
     teacherProfile.activePresetId,
+    teacherProfile.classDifficulty,
+    teacherProfile.schoolTemplate,
     teacherProfile.subject,
     teacherProfile.gradeLevel,
     teacherProfile.textbookVersion,
@@ -316,8 +346,13 @@ export function LessonPrepWorkspace() {
         form.append('textbookVersion', createTextbook.textbookVersion.trim());
         form.append('textbookVolume', createTextbook.textbookVolume.trim());
         form.append('textbookChapter', createTextbook.textbookChapter.trim());
+        form.append('classDifficulty', createDifficulty);
+        form.append('materialIntent', materialIntent);
         form.append('notes', notes.trim());
         form.append('file', uploadFile);
+        if (pastedImageDataUrl) {
+          form.append('pastedImageDataUrl', pastedImageDataUrl);
+        }
         res = await fetch('/api/lesson-prep', { method: 'POST', body: form });
       } else {
         res = await fetch('/api/lesson-prep', {
@@ -331,6 +366,9 @@ export function LessonPrepWorkspace() {
             textbookVersion: createTextbook.textbookVersion.trim(),
             textbookVolume: createTextbook.textbookVolume.trim(),
             textbookChapter: createTextbook.textbookChapter.trim(),
+            classDifficulty: createDifficulty,
+            materialIntent,
+            pastedImageDataUrl: pastedImageDataUrl || undefined,
             notes: notes.trim(),
           }),
         });
@@ -347,6 +385,7 @@ export function LessonPrepWorkspace() {
       setTopic('');
       setNotes('');
       setUploadFile(null);
+      setPastedImageDataUrl('');
       toast.success('结构化教案已生成并保存');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '生成教案失败');
@@ -531,21 +570,61 @@ export function LessonPrepWorkspace() {
     }
   };
 
-  const handleExportDocx = async () => {
+  const handleExportDocx = async (templateId: WordExportTemplateId = 'standard_table') => {
     if (!activePlan || exportingDocx) return;
     setExportingDocx(true);
     try {
-      await exportLessonPlanDocx(activePlan);
+      await exportLessonPlanDocx(activePlan, {
+        templateId,
+        schoolTemplate,
+      });
       void fetch('/api/telemetry', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ event: 'lesson_exported_docx', payload: { planId: activePlan.id } }),
+        body: JSON.stringify({
+          event: 'lesson_exported_docx',
+          payload: { planId: activePlan.id, templateId },
+        }),
       }).catch(() => {});
-      toast.success('已导出标准 Word (.docx) 教案，可直接打印或提交教务处');
+      toast.success('已导出带 Word 原生数学公式的教案 (.docx)，可直接打印或提交教务处');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '导出 Word 失败');
     } finally {
       setExportingDocx(false);
+    }
+  };
+
+  const handleApplyPendingRewrite = async () => {
+    if (!activePlan || !pendingRewrite || applyingRewrite) return;
+    setApplyingRewrite(true);
+    try {
+      const res = await fetch(`/api/lesson-prep/${activePlan.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          [pendingRewrite.section]: pendingRewrite.preview,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        plan?: LessonPlanRecord;
+        error?: string;
+      };
+      if (!res.ok || !data.plan) {
+        throw new Error(data.error || '采纳局部改写失败');
+      }
+      setPlans((prev) => {
+        const exists = prev.some((p) => p.id === data.plan!.id);
+        return exists
+          ? prev.map((p) => (p.id === data.plan!.id ? data.plan! : p))
+          : [data.plan!, ...prev];
+      });
+      setSelectedId(data.plan.id);
+      setPendingRewrite(null);
+      toast.success('已采纳 AI 局部改写并自动保存');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '采纳失败');
+    } finally {
+      setApplyingRewrite(false);
     }
   };
 
@@ -894,20 +973,12 @@ export function LessonPrepWorkspace() {
                         <RefreshCw className="size-3.5" />
                         换版本重构
                       </button>
-                      <button
-                        type="button"
-                        data-testid="qisi-export-docx-btn"
-                        onClick={() => void handleExportDocx()}
-                        disabled={exportingDocx}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#0e7490]/35 bg-[#0e7490]/[0.06] px-3 text-[12.5px] font-medium text-[#0e7490] transition-colors hover:bg-[#0e7490]/12 disabled:opacity-50 dark:text-cyan-300"
-                      >
-                        {exportingDocx ? (
-                          <Loader2 className="size-3.5 animate-spin" />
-                        ) : (
-                          <FileSpreadsheet className="size-3.5" />
-                        )}
-                        导出 Word
-                      </button>
+                      <WordExportMenu
+                        schoolTemplate={schoolTemplate}
+                        exporting={exportingDocx}
+                        onExport={(tplId) => void handleExportDocx(tplId)}
+                        onSchoolTemplateUpdated={setSchoolTemplate}
+                      />
                       <button
                         type="button"
                         onClick={handleExportMarkdown}
@@ -992,6 +1063,43 @@ export function LessonPrepWorkspace() {
             {/* Scrollable Body */}
             <div className="min-h-0 flex-1 overflow-y-auto px-8 py-7">
               <div className="mx-auto max-w-[920px] space-y-8 pb-16">
+                {pendingRewrite ? (
+                  <div
+                    data-testid="qisi-rewrite-preview-banner"
+                    className="rounded-xl border border-amber-400/50 bg-amber-50/90 p-4 shadow-xs dark:border-amber-500/40 dark:bg-amber-950/30"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-[13px] font-semibold text-amber-900 dark:text-amber-200">
+                        ✨ AI 局部改写预览：{pendingRewrite.summary}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setPendingRewrite(null)}
+                          className="h-8 rounded-lg border border-border bg-background px-3 text-[12px] font-medium text-foreground hover:bg-muted"
+                        >
+                          放弃撤销
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="qisi-rewrite-accept-btn"
+                          disabled={applyingRewrite}
+                          onClick={() => void handleApplyPendingRewrite()}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0e7490] px-3.5 text-[12px] font-medium text-white hover:bg-[#0b5e75] disabled:opacity-60"
+                        >
+                          {applyingRewrite ? <Loader2 className="size-3.5 animate-spin" /> : null}
+                          采纳替换
+                        </button>
+                      </div>
+                    </div>
+                    <pre className="mt-2.5 max-h-[220px] overflow-y-auto whitespace-pre-wrap rounded-lg border border-amber-200/70 bg-background/90 p-3 font-sans text-[12.5px] leading-relaxed text-foreground">
+                      {typeof pendingRewrite.preview === 'string'
+                        ? pendingRewrite.preview
+                        : JSON.stringify(pendingRewrite.preview, null, 2)}
+                    </pre>
+                  </div>
+                ) : null}
+
                 {activeTab === 'overview' ? (
                   <>
                     {/* Section 1: Learning Objectives (Full Add / Delete / Reorder / Edit) */}
@@ -1000,21 +1108,30 @@ export function LessonPrepWorkspace() {
                         <h2 className="text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">
                           核心学习目标
                         </h2>
-                        {editing && editDraft && (
-                          <button
-                            type="button"
-                            data-testid="qisi-add-objective-btn"
-                            onClick={() =>
-                              setEditDraft({
-                                ...editDraft,
-                                learningObjectives: [...editDraft.learningObjectives, ''],
-                              })
-                            }
-                            className="inline-flex items-center gap-1 rounded-md border border-[#0e7490]/35 bg-[#0e7490]/[0.06] px-2.5 py-1 text-[12px] font-medium text-[#0e7490] transition-colors hover:bg-[#0e7490]/12 dark:text-cyan-300"
-                          >
-                            <Plus className="size-3.5" /> 添加目标
-                          </button>
-                        )}
+                        <div className="flex items-center gap-2">
+                          {!editing && activePlan ? (
+                            <SectionAiRewriteTrigger
+                              planId={activePlan.id}
+                              section="learningObjectives"
+                              onPreviewReady={setPendingRewrite}
+                            />
+                          ) : null}
+                          {editing && editDraft && (
+                            <button
+                              type="button"
+                              data-testid="qisi-add-objective-btn"
+                              onClick={() =>
+                                setEditDraft({
+                                  ...editDraft,
+                                  learningObjectives: [...editDraft.learningObjectives, ''],
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-md border border-[#0e7490]/35 bg-[#0e7490]/[0.06] px-2.5 py-1 text-[12px] font-medium text-[#0e7490] transition-colors hover:bg-[#0e7490]/12 dark:text-cyan-300"
+                            >
+                              <Plus className="size-3.5" /> 添加目标
+                            </button>
+                          )}
+                        </div>
                       </div>
                       {editing && editDraft ? (
                         <div className="space-y-2">
@@ -1108,6 +1225,13 @@ export function LessonPrepWorkspace() {
                         <h2 className="text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">
                           子技能图谱 · 迷思诊断 · 枢纽追问
                         </h2>
+                        {!editing && activePlan ? (
+                          <SectionAiRewriteTrigger
+                            planId={activePlan.id}
+                            section="subskills"
+                            onPreviewReady={setPendingRewrite}
+                          />
+                        ) : null}
                         {editing && editDraft ? (
                           <button
                             type="button"
@@ -1326,6 +1450,13 @@ export function LessonPrepWorkspace() {
                         <h2 className="text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">
                           课堂推进节拍
                         </h2>
+                        {!editing && activePlan ? (
+                          <SectionAiRewriteTrigger
+                            planId={activePlan.id}
+                            section="lessonStages"
+                            onPreviewReady={setPendingRewrite}
+                          />
+                        ) : null}
                         {editing && editDraft && (
                           <button
                             type="button"
@@ -1536,11 +1667,20 @@ export function LessonPrepWorkspace() {
                   <>
                     {/* Tomlinson 3-Tier Differentiation */}
                     <section className="space-y-3">
-                      <div className="flex items-center gap-2">
-                        <Layers className="size-4 text-muted-foreground" />
-                        <h2 className="text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">
-                          Tomlinson 三层差异化分层脚手架
-                        </h2>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Layers className="size-4 text-muted-foreground" />
+                          <h2 className="text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">
+                            Tomlinson 三层差异化分层脚手架
+                          </h2>
+                        </div>
+                        {!editing && activePlan ? (
+                          <SectionAiRewriteTrigger
+                            planId={activePlan.id}
+                            section="differentiation"
+                            onPreviewReady={setPendingRewrite}
+                          />
+                        ) : null}
                       </div>
                       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
                         {(
@@ -1758,32 +1898,108 @@ export function LessonPrepWorkspace() {
                 testIdPrefix="qisi-create-textbook"
               />
 
+              {/* 4-Tier Class Difficulty Selector */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/25 px-3 py-2">
+                <span className="text-[12px] font-medium text-foreground">
+                  班型与教学难度梯度
+                </span>
+                <ClassDifficultyChip
+                  value={createDifficulty}
+                  onChange={setCreateDifficulty}
+                  disabled={generating}
+                  compact
+                  testId="qisi-create-difficulty-chip"
+                />
+              </div>
+
               <div className="space-y-1.5">
                 <label className="text-[12.5px] font-medium text-foreground">
-                  学情痛点与教学侧重（选填）
+                  学情痛点与教学侧重（选填，也可在此直接 Ctrl+V 粘贴课本/难题截图）
                 </label>
                 <textarea
                   rows={2}
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
+                  onPaste={(e) => {
+                    const imgItem = Array.from(e.clipboardData.items).find((it) =>
+                      it.type.startsWith('image/'),
+                    );
+                    if (!imgItem) return;
+                    const blob = imgItem.getAsFile();
+                    if (!blob) return;
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      if (typeof reader.result === 'string') {
+                        setPastedImageDataUrl(reader.result);
+                        toast.success('已捕获剪贴板截图，生成时将自动多模态识别题干与公式');
+                      }
+                    };
+                    reader.readAsDataURL(blob);
+                  }}
                   disabled={generating}
-                  placeholder="例如：班里基础层同学常漏画摩擦力，希望多设计生活情境引入与追问"
+                  placeholder="例如：奥赛班想加讲一道压轴题（可直接 Ctrl+V 贴图），或基础班希望多做生活类比"
                   className="w-full rounded-lg border border-border bg-background px-3 py-2 text-[13px] outline-none focus:border-[#0e7490]"
                 />
               </div>
 
-              {/* Optional Reference Upload */}
-              <div className="space-y-1.5">
-                <label className="text-[12.5px] font-medium text-foreground">
-                  上传教研参考资料（选填，支持 PDF / MD / TXT）
-                </label>
+              {/* Upgraded Multimodal Reference & Must-Teach Question Upload */}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-[12.5px] font-medium text-foreground">
+                    上传课本拍照 / 原题截图 / 旧 Word (.docx) / PDF（选填）
+                  </label>
+                  <div className="inline-flex items-center gap-1 rounded-lg bg-muted p-0.5 text-[11px]">
+                    {(
+                      [
+                        ['textbook_page', '📖 课本原页'],
+                        ['must_teach_question', '📌 原题必讲'],
+                        ['reference', '📚 参考背景'],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setMaterialIntent(id)}
+                        className={cn(
+                          'rounded-md px-2 py-0.5 font-medium transition-colors',
+                          materialIntent === id
+                            ? 'bg-background text-foreground shadow-2xs'
+                            : 'text-muted-foreground hover:text-foreground',
+                        )}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".pdf,.md,.txt,application/pdf,text/plain,text/markdown"
+                  accept=".docx,.pdf,.md,.txt,.jpg,.jpeg,.png,.webp,image/*,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
                   className="hidden"
                   onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}
                 />
+                {pastedImageDataUrl ? (
+                  <div className="flex items-center justify-between rounded-lg border border-emerald-500/35 bg-emerald-500/[0.06] px-3 py-2 text-[12px]">
+                    <div className="flex items-center gap-2.5">
+                      <img
+                        src={pastedImageDataUrl}
+                        alt="已粘贴截图"
+                        className="size-10 rounded border border-border object-cover"
+                      />
+                      <span className="font-medium text-emerald-800 dark:text-emerald-200">
+                        已粘贴截图（生成时自动识图提取文字与公式）
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPastedImageDataUrl('')}
+                      className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  </div>
+                ) : null}
                 {uploadFile ? (
                   <div className="flex items-center justify-between rounded-lg border border-border bg-muted/40 px-3 py-2 text-[12.5px]">
                     <span className="flex items-center gap-2 truncate">
@@ -1809,7 +2025,7 @@ export function LessonPrepWorkspace() {
                     className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-border/90 bg-muted/20 px-3 py-2.5 text-[12.5px] text-muted-foreground transition-colors hover:border-[#0e7490]/50 hover:text-foreground"
                   >
                     <Upload className="size-3.5" />
-                    点击选择教材 PDF、教案大纲或讲义文本（≤ 8MB）
+                    选择课本照片 / 题目截图 / 旧 Word (.docx) / PDF（≤ 10MB，支持上方直接 Ctrl+V 贴图）
                   </button>
                 )}
               </div>

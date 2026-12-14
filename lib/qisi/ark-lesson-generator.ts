@@ -13,6 +13,14 @@ import {
   formatTextbookFullLabel,
   normalizeTextbookVersion,
 } from './textbook-catalog';
+import {
+  buildClassDifficultyPrompt,
+  buildTextbookAnchorPrompt,
+  normalizeClassDifficulty,
+  type ClassDifficultyId,
+  type UploadedMaterialIntent,
+} from './k12-production-specs';
+import type { LessonCustomBlock } from './lesson-prep-types';
 
 const ARK_CODING_ENDPOINT = 'https://ark.cn-beijing.volces.com/api/coding/v3/chat/completions';
 const ARK_MODEL = 'ark-code-latest';
@@ -25,6 +33,9 @@ export interface GenerateLessonPrepParams {
   readonly textbookVersion?: string;
   readonly textbookVolume?: string;
   readonly textbookChapter?: string;
+  readonly classDifficulty?: ClassDifficultyId;
+  readonly materialIntent?: UploadedMaterialIntent;
+  readonly hasTextbookPhotoOrPdf?: boolean;
   readonly notes?: string;
   readonly sourceMaterial?: string;
 }
@@ -122,6 +133,7 @@ export async function generateLessonPlanWithArk(
   const textbookVersion = normalizeTextbookVersion(params.textbookVersion);
   const textbookVolume = (params.textbookVolume ?? '').trim();
   const textbookChapter = (params.textbookChapter ?? '').trim();
+  const classDifficulty = normalizeClassDifficulty(params.classDifficulty);
   const textbookPrompt = buildTextbookPedagogyPrompt({
     textbookVersion,
     textbookVolume,
@@ -129,8 +141,19 @@ export async function generateLessonPlanWithArk(
     subject: params.subject,
     gradeLevel: params.gradeLevel,
   });
+  const anchorMeta = buildTextbookAnchorPrompt({
+    subject: params.subject,
+    topic: params.topic,
+    textbookChapter,
+    hasTextbookPhotoOrPdf: params.hasTextbookPhotoOrPdf || params.materialIntent === 'textbook_page',
+  });
+  const difficultyPrompt = buildClassDifficultyPrompt(classDifficulty);
+  const mustTeachDirective =
+    params.materialIntent === 'must_teach_question'
+      ? '【📌 教师自带原题必讲指令】下方参考资料包含教师亲选的课堂必讲原题/压轴题/奥赛题！你必须：1）在 JSON 中额外输出 "customBlocks" 数组，把每一道教师上传的原题一字不差地放进 type="exercise" 的随堂例题块中（含 question 原题、hint 思维切入与易错点拨、answer 分步规范解析、difficulty="挑战"）；2）在 lessonStages 教学环节中明确安排精讲该原题的环节与时长！'
+      : '';
 
-  const trimmedMaterial = (params.sourceMaterial ?? '').trim().slice(0, 8000);
+  const trimmedMaterial = (params.sourceMaterial ?? '').trim().slice(0, 9000);
   const userPrompt = [
     `课题/核心主题：${params.topic}`,
     `学科：${params.subject}`,
@@ -139,11 +162,15 @@ export async function generateLessonPlanWithArk(
     `指定教材：${formatTextbookFullLabel({ textbookVersion, textbookVolume, textbookChapter })}`,
     '',
     textbookPrompt,
+    anchorMeta.promptBlock ? `\n${anchorMeta.promptBlock}` : '',
+    '',
+    difficultyPrompt,
+    mustTeachDirective ? `\n${mustTeachDirective}` : '',
     '',
     params.notes?.trim() ? `教师补充要求与学情痛点：${params.notes.trim()}` : '',
-    trimmedMaterial ? `参考教研资料摘录：\n${trimmedMaterial}` : '',
+    trimmedMaterial ? `教师上传的课本原页/题库/教研资料：\n${trimmedMaterial}` : '',
     '',
-    '请直接返回严格符合 Schema 的中文 JSON 教案对象（包含 4 个子技能、4 个课堂阶段、3 层差异化脚手架与苏格拉底辅导守则）。务必严格落实上述指定教材版本的导入情境/经典实验、前置知识边界、符号术语与例题风格。',
+    '请直接返回严格符合 Schema 的中文 JSON 教案对象（包含 4 个子技能、4 个课堂阶段、3 层差异化脚手架、苏格拉底辅导守则；如教师提供了必讲原题或需要随堂例题/板书，请同时输出 customBlocks 数组）。务必严格落实指定教材版本的课本原实验、前置知识边界、符号术语与班型难度梯度。',
   ]
     .filter(Boolean)
     .join('\n');
@@ -240,6 +267,42 @@ export async function generateLessonPlanWithArk(
         ? parsed.socraticGuidelines.trim()
         : '1. 不直接给出最终答案，针对学生常见迷思设计递进追问。\n2. 每次对话只推进一个核心概念，确认理解后再进入下一步。\n3. 遇到卡壳时先提供生活类比或半步脚手架，引导学生自主修正错误。';
 
+    const rawCustomBlocks: LessonCustomBlock[] = Array.isArray(parsed.customBlocks)
+      ? parsed.customBlocks
+          .filter((b): b is Record<string, unknown> => Boolean(b && typeof b === 'object'))
+          .slice(0, 8)
+          .map((b, idx) => ({
+            id: String(b.id || `cb-${Date.now().toString(36)}-${idx + 1}`),
+            type: (
+              ['blackboard', 'exercise', 'checklist', 'table', 'callout', 'homework', 'richtext'].includes(
+                String(b.type),
+              )
+                ? String(b.type)
+                : 'exercise'
+            ) as LessonCustomBlock['type'],
+            title: String(b.title || `随堂精讲 ${idx + 1}`),
+            ...(typeof b.content === 'string' ? { content: b.content } : {}),
+            ...(typeof b.sideContent === 'string' ? { sideContent: b.sideContent } : {}),
+            ...(typeof b.question === 'string' ? { question: b.question } : {}),
+            ...(typeof b.hint === 'string' ? { hint: b.hint } : {}),
+            ...(typeof b.answer === 'string' ? { answer: b.answer } : {}),
+            ...(b.difficulty === '基础' || b.difficulty === '提升' || b.difficulty === '挑战'
+              ? { difficulty: b.difficulty }
+              : {}),
+            ...(typeof b.requiredTask === 'string' ? { requiredTask: b.requiredTask } : {}),
+            ...(typeof b.optionalTask === 'string' ? { optionalTask: b.optionalTask } : {}),
+            ...(typeof b.extensionTask === 'string' ? { extensionTask: b.extensionTask } : {}),
+          }))
+      : [];
+
+    const alignmentBadge =
+      params.hasTextbookPhotoOrPdf || params.materialIntent === 'textbook_page'
+        ? `✅ 已对齐课本原页 · ${formatTextbookFullLabel({ textbookVersion, textbookVolume, textbookChapter })}`
+        : anchorMeta.anchor
+          ? `✅ 已对齐新课标课本锚点 · ${anchorMeta.anchor.textbookTitle}`
+          : '';
+    const enrichedSourceMaterial = [alignmentBadge, trimmedMaterial].filter(Boolean).join('\n\n');
+
     return {
       title:
         typeof parsed.title === 'string' && parsed.title.trim()
@@ -251,12 +314,13 @@ export async function generateLessonPlanWithArk(
       textbookVersion,
       textbookVolume,
       textbookChapter,
-      sourceMaterial: trimmedMaterial,
+      sourceMaterial: enrichedSourceMaterial,
       learningObjectives: rawObjectives.length > 0 ? rawObjectives : [`理解并掌握「${params.topic}」的核心概念与迁移应用。`],
       subskills: rawSubskills,
       lessonStages: rawStages,
       differentiation,
       socraticGuidelines,
+      ...(rawCustomBlocks.length > 0 ? { customBlocks: rawCustomBlocks } : {}),
     };
   } finally {
     clearTimeout(timeout);
@@ -324,4 +388,110 @@ export async function adaptLessonPlanTextbookWithArk(
     ...adapted,
     customBlocks: sourcePlan.customBlocks ?? [],
   };
+}
+
+export type RewriteBlockSection =
+  | 'learningObjectives'
+  | 'subskills'
+  | 'lessonStages'
+  | 'differentiation'
+  | 'socraticGuidelines';
+
+export interface RewriteBlockParams {
+  readonly plan: LessonPlanRecord;
+  readonly section: RewriteBlockSection;
+  readonly instruction: string;
+}
+
+/**
+ * Rewrites a single targeted section of an existing lesson plan without touching
+ * any other section. Returns a preview value so the teacher can compare and
+ * explicitly click「采纳替换」or discard.
+ */
+export async function rewriteLessonBlockWithArk(
+  params: RewriteBlockParams,
+): Promise<{
+  section: RewriteBlockSection;
+  preview: unknown;
+  summary: string;
+}> {
+  const apiKey = process.env.ARK_API_KEY;
+  if (!apiKey) {
+    throw new Error('服务器未配置 ARK_API_KEY，无法调用 AI 局部改写。');
+  }
+
+  const { plan, section, instruction } = params;
+  const textbookLabel = formatTextbookFullLabel(plan);
+
+  const schemaBySection: Record<RewriteBlockSection, string> = {
+    learningObjectives:
+      '{ "summary": "一句话改动说明", "value": ["重写后的学习目标1", "目标2", "目标3"] }',
+    subskills:
+      '{ "summary": "一句话改动说明", "value": [{ "id": "sk-1", "name": "...", "difficulty": "基础"|"进阶"|"拓展", "coreConcept": "...", "commonMisconception": "...", "hingeQuestion": "..." }] }',
+    lessonStages:
+      '{ "summary": "一句话改动说明", "value": [{ "stage": "...", "duration": "8 分钟", "teacherAction": "...", "studentActivity": "...", "keyQuestion": "..." }] }',
+    differentiation:
+      '{ "summary": "一句话改动说明", "value": { "foundation": { "target": "...", "scaffold": "...", "task": "..." }, "standard": { "target": "...", "scaffold": "...", "task": "..." }, "advanced": { "target": "...", "scaffold": "...", "task": "..." } } }',
+    socraticGuidelines:
+      '{ "summary": "一句话改动说明", "value": "1. ...\\n2. ...\\n3. ..." }',
+  };
+
+  const currentValue = plan[section];
+  const prompt = [
+    `你正在帮一线 K12 教师局部精修教案《${plan.title}》（${plan.subject} · ${plan.gradeLevel} · ${plan.durationMins} 分钟 · 教材：${textbookLabel}）。`,
+    `本次仅改写模块：${section}，其他模块保持不变。`,
+    `教师改写要求：${instruction.trim()}`,
+    `当前原内容 JSON：\n${JSON.stringify(currentValue, null, 2)}`,
+    '',
+    `严格要求：`,
+    `1. 紧扣指定教材「${textbookLabel}」，不得超纲或串版；公式统一用 $...$ LaTeX。`,
+    `2. 仅返回合法 JSON，严格匹配如下 Schema：\n${schemaBySection[section]}`,
+  ].join('\n');
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 90_000);
+  try {
+    const res = await fetch(ARK_CODING_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: ARK_MODEL,
+        temperature: 0.4,
+        thinking: { type: 'disabled' },
+        response_format: { type: 'json_object' },
+        messages: [
+          {
+            role: 'system',
+            content:
+              '你是 Qisi AI K12 教研精修助手。请严格按教师指令局部改写指定教案模块，只输出合法 JSON 对象。',
+          },
+          { role: 'user', content: prompt },
+        ],
+      }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`AI 局部改写失败（HTTP ${res.status}）`);
+    }
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const raw = data.choices?.[0]?.message?.content ?? '';
+    const parsed = parseRobustJson(raw);
+    if (parsed.value === undefined) {
+      throw new Error('模型返回的局部改写结果缺少 value 字段，请重试。');
+    }
+    return {
+      section,
+      preview: parsed.value,
+      summary: typeof parsed.summary === 'string' && parsed.summary.trim()
+        ? parsed.summary.trim()
+        : '已按要求完成局部改写，请确认是否采纳。',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }

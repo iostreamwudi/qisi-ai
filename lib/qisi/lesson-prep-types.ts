@@ -3,6 +3,11 @@ import {
   formatTextbookFullLabel,
   normalizeTextbookVersion,
 } from './textbook-catalog';
+import {
+  buildClassDifficultyPrompt,
+  buildTextbookAnchorPrompt,
+  type ClassDifficultyId,
+} from './k12-production-specs';
 
 export interface LessonSubskill {
   readonly id: string;
@@ -214,6 +219,19 @@ export function buildClassroomPromptFromLesson(plan: LessonPlanRecord): string {
     subject: plan.subject,
     gradeLevel: plan.gradeLevel,
   });
+  const anchorMeta = buildTextbookAnchorPrompt({
+    subject: plan.subject,
+    topic: plan.title,
+    textbookChapter: plan.textbookChapter,
+    hasTextbookPhotoOrPdf: Boolean(plan.sourceMaterial && plan.sourceMaterial.includes('课本原页')),
+  });
+  const difficultyDirective = plan.sourceMaterial?.includes('【班型难度：')
+    ? ''
+    : buildClassDifficultyPrompt(
+        plan.sourceMaterial?.includes('奥赛') || plan.title.includes('奥赛')
+          ? 'olympiad'
+          : undefined,
+      );
 
   return [
     `请严格依据以下【Qisi AI 教师定稿教案】，为我制作一套纯教师备课课件与每页详尽的教师逐字授课稿（约 ${plan.durationMins} 分钟，以清晰的图文课件页和随堂练习页为主）：`,
@@ -223,6 +241,8 @@ export function buildClassroomPromptFromLesson(plan: LessonPlanRecord): string {
     `- 教材版本与章节：${textbookLabel}`,
     '',
     textbookGuidance,
+    anchorMeta.promptBlock ? `\n${anchorMeta.promptBlock}` : '',
+    difficultyDirective ? `\n${difficultyDirective}` : '',
     '',
     '## 一、核心学习目标',
     objectives,

@@ -9,31 +9,84 @@ import { getTeacherProfile } from '@/lib/qisi/teacher-profile-db';
 import { formatTeacherProfilePromptBlock } from '@/lib/qisi/teacher-profile-types';
 import { checkRateLimit } from '@/lib/qisi/rate-limit';
 import { recordTelemetryEvent } from '@/lib/qisi/telemetry';
+import {
+  extractDocxTextFromBuffer,
+  extractImageContentWithArkVision,
+} from '@/lib/qisi/docx-and-vision-parser';
+import {
+  normalizeClassDifficulty,
+  type ClassDifficultyId,
+  type UploadedMaterialIntent,
+} from '@/lib/qisi/k12-production-specs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
-async function extractUploadedFileText(file: File): Promise<string> {
+function normalizeIntent(raw: unknown): UploadedMaterialIntent {
+  if (raw === 'textbook_page' || raw === 'must_teach_question' || raw === 'reference') return raw;
+  return 'reference';
+}
+
+async function extractUploadedFileText(
+  file: File,
+  intent: UploadedMaterialIntent,
+): Promise<{ text: string; isTextbookVisual: boolean }> {
   if (file.size > MAX_UPLOAD_BYTES) {
-    throw new Error('参考文件大小不能超过 8MB。');
+    throw new Error('参考文件大小不能超过 10MB。');
   }
   const name = file.name.toLowerCase();
-  if (name.endsWith('.pdf') || file.type === 'application/pdf') {
+  const mime = (file.type || '').toLowerCase();
+
+  // 1. Word .docx (old lesson plans, question banks, teaching guides)
+  if (
+    name.endsWith('.docx') ||
+    mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  ) {
+    const buf = await file.arrayBuffer();
+    const text = await extractDocxTextFromBuffer(buf);
+    return { text, isTextbookVisual: intent === 'textbook_page' };
+  }
+
+  // 2. Textbook page photos / Olympiad question screenshots (multimodal vision OCR)
+  if (
+    mime.startsWith('image/') ||
+    name.endsWith('.jpg') ||
+    name.endsWith('.jpeg') ||
+    name.endsWith('.png') ||
+    name.endsWith('.webp')
+  ) {
+    const buf = Buffer.from(await file.arrayBuffer());
+    const safeMime = mime.startsWith('image/') ? mime : name.endsWith('.png') ? 'image/png' : 'image/jpeg';
+    const dataUrl = `data:${safeMime};base64,${buf.toString('base64')}`;
+    const text = await extractImageContentWithArkVision({
+      dataUrl,
+      intent,
+      fileName: file.name,
+    });
+    return { text, isTextbookVisual: intent === 'textbook_page' };
+  }
+
+  // 3. PDF
+  if (name.endsWith('.pdf') || mime === 'application/pdf') {
     const arrayBuffer = await file.arrayBuffer();
     const result = await extractText(new Uint8Array(arrayBuffer), { mergePages: true });
-    return (Array.isArray(result.text) ? result.text.join('\n') : String(result.text ?? '')).trim();
+    const text = (Array.isArray(result.text) ? result.text.join('\n') : String(result.text ?? '')).trim();
+    return { text, isTextbookVisual: intent === 'textbook_page' };
   }
+
+  // 4. Markdown / Plain text
   if (
     name.endsWith('.md') ||
     name.endsWith('.txt') ||
     name.endsWith('.markdown') ||
-    file.type.startsWith('text/')
+    mime.startsWith('text/')
   ) {
-    return (await file.text()).trim();
+    return { text: (await file.text()).trim(), isTextbookVisual: intent === 'textbook_page' };
   }
-  throw new Error('暂仅支持上传 PDF、Markdown (.md) 或纯文本 (.txt) 参考资料。');
+
+  throw new Error('支持上传 Word (.docx)、PDF、课本/题目照片 (.jpg/.png/.webp)、Markdown (.md) 或文本 (.txt)。');
 }
 
 export async function GET(req: NextRequest) {
@@ -62,6 +115,9 @@ export async function POST(req: NextRequest) {
       let textbookVersion = '';
       let textbookVolume = '';
       let textbookChapter = '';
+      let classDifficulty: ClassDifficultyId | undefined;
+      let materialIntent: UploadedMaterialIntent = 'reference';
+      let hasTextbookPhotoOrPdf = false;
       let notes = '';
       let sourceMaterial = '';
       let mode: 'generate' | 'manual' = 'generate';
@@ -76,13 +132,42 @@ export async function POST(req: NextRequest) {
         textbookVersion = String(form.get('textbookVersion') ?? '').trim();
         textbookVolume = String(form.get('textbookVolume') ?? '').trim();
         textbookChapter = String(form.get('textbookChapter') ?? '').trim();
+        const rawDiff = String(form.get('classDifficulty') ?? '').trim();
+        if (rawDiff) classDifficulty = normalizeClassDifficulty(rawDiff);
+        materialIntent = normalizeIntent(form.get('materialIntent'));
         notes = String(form.get('notes') ?? '').trim();
         sourceMaterial = String(form.get('sourceMaterial') ?? '').trim();
 
-        const file = form.get('file');
-        if (file instanceof File && file.size > 0) {
-          const extracted = await extractUploadedFileText(file);
-          sourceMaterial = [sourceMaterial, `【上传文件：${file.name}】\n${extracted}`]
+        const intentTag =
+          materialIntent === 'textbook_page'
+            ? '课本原页第一真源'
+            : materialIntent === 'must_teach_question'
+              ? '原题必讲'
+              : '参考资料';
+
+        // Support single `file` or multiple `files`
+        const uploadedFiles: File[] = [];
+        for (const entry of [...form.getAll('file'), ...form.getAll('files')]) {
+          if (entry instanceof File && entry.size > 0) uploadedFiles.push(entry);
+        }
+        for (const file of uploadedFiles.slice(0, 4)) {
+          const { text, isTextbookVisual } = await extractUploadedFileText(file, materialIntent);
+          if (isTextbookVisual) hasTextbookPhotoOrPdf = true;
+          sourceMaterial = [sourceMaterial, `【${intentTag} · ${file.name}】\n${text}`]
+            .filter(Boolean)
+            .join('\n\n');
+        }
+
+        // Also support Ctrl+V pasted image data URL
+        const pastedImg = String(form.get('pastedImageDataUrl') ?? '').trim();
+        if (pastedImg.startsWith('data:image/')) {
+          const ocrText = await extractImageContentWithArkVision({
+            dataUrl: pastedImg,
+            intent: materialIntent,
+            fileName: 'pasted-image',
+          });
+          if (materialIntent === 'textbook_page') hasTextbookPhotoOrPdf = true;
+          sourceMaterial = [sourceMaterial, `【${intentTag} · 粘贴截图识别】\n${ocrText}`]
             .filter(Boolean)
             .join('\n\n');
         }
@@ -99,8 +184,32 @@ export async function POST(req: NextRequest) {
           textbookVersion = String(body.textbookVersion ?? '').trim();
           textbookVolume = String(body.textbookVolume ?? '').trim();
           textbookChapter = String(body.textbookChapter ?? '').trim();
+          if (typeof body.classDifficulty === 'string' && body.classDifficulty.trim()) {
+            classDifficulty = normalizeClassDifficulty(body.classDifficulty);
+          }
+          materialIntent = normalizeIntent(body.materialIntent);
           notes = String(body.notes ?? '').trim();
           sourceMaterial = String(body.sourceMaterial ?? '').trim();
+
+          const pastedImg =
+            typeof body.pastedImageDataUrl === 'string' ? body.pastedImageDataUrl.trim() : '';
+          if (pastedImg.startsWith('data:image/')) {
+            const ocrText = await extractImageContentWithArkVision({
+              dataUrl: pastedImg,
+              intent: materialIntent,
+              fileName: 'pasted-image',
+            });
+            if (materialIntent === 'textbook_page') hasTextbookPhotoOrPdf = true;
+            const intentTag =
+              materialIntent === 'textbook_page'
+                ? '课本原页第一真源'
+                : materialIntent === 'must_teach_question'
+                  ? '原题必讲'
+                  : '参考资料';
+            sourceMaterial = [sourceMaterial, `【${intentTag} · 粘贴截图识别】\n${ocrText}`]
+              .filter(Boolean)
+              .join('\n\n');
+          }
         }
       }
 
@@ -130,10 +239,12 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      // Auto-inject durable Teacher Profile context (textbook version, class pain points, style)
+      // Auto-inject durable Teacher Profile context (textbook version, difficulty, class pain points, style)
       const profile = await getTeacherProfile(ownerId);
       const resolvedTextbookVersion = textbookVersion || profile.textbookVersion || '';
-      const resolvedTextbookVolume = textbookVolume || (!textbookVersion ? profile.textbookVolume || '' : '');
+      const resolvedTextbookVolume =
+        textbookVolume || (!textbookVersion ? profile.textbookVolume || '' : '');
+      const resolvedDifficulty = classDifficulty ?? profile.classDifficulty ?? 'standard';
       const profileBlock = formatTeacherProfilePromptBlock(profile);
       const enrichedNotes = [profileBlock, notes].filter(Boolean).join('\n\n');
 
@@ -145,6 +256,9 @@ export async function POST(req: NextRequest) {
         textbookVersion: resolvedTextbookVersion,
         textbookVolume: resolvedTextbookVolume,
         textbookChapter,
+        classDifficulty: resolvedDifficulty,
+        materialIntent,
+        hasTextbookPhotoOrPdf,
         notes: enrichedNotes,
         sourceMaterial,
       });
@@ -152,6 +266,8 @@ export async function POST(req: NextRequest) {
       void recordTelemetryEvent(ownerId, 'lesson_generated', {
         subject: saved.subject,
         gradeLevel: saved.gradeLevel,
+        classDifficulty: resolvedDifficulty,
+        materialIntent,
       });
       return NextResponse.json({ plan: saved }, { status: 201, headers: responseHeaders });
     } catch (error) {

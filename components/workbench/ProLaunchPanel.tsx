@@ -87,6 +87,11 @@ import {
   SlideStyleChip,
   buildSlideStylePromptPrefix,
 } from '@/components/qisi/SlideStyleControls';
+import {
+  ClassDifficultyChip,
+  buildClassDifficultyPromptPrefix,
+} from '@/components/qisi/LessonProductionControls';
+import type { ClassDifficultyId } from '@/lib/qisi/k12-production-specs';
 import type { SlideVisualThemePreference } from '@openmaic/generation/browser';
 import { useTeacherProfile } from '@/components/qisi/TeacherProfileDialog';
 import { inferStageFromSubjectOrGrade, type K12Stage } from '@/lib/qisi/textbook-catalog';
@@ -160,6 +165,7 @@ export function ProLaunchPanel({
   const [speechActive, setSpeechActive] = useState(false);
   const [selectedTextbook, setSelectedTextbook] = useState<ComposerTextbookChoice | null>(null);
   const [selectedSlideTheme, setSelectedSlideTheme] = useState<SlideVisualThemePreference>('auto');
+  const [selectedDifficulty, setSelectedDifficulty] = useState<ClassDifficultyId>('standard');
   const { profile: teacherProfile } = useTeacherProfile();
   const handleTranscription = useCallback((text: string) => {
     inputRef.current?.insertTranscription(text);
@@ -467,7 +473,10 @@ export function ProLaunchPanel({
     const stylePrefix = !rawText.includes('【课件视觉风格：')
       ? buildSlideStylePromptPrefix(selectedSlideTheme)
       : '';
-    const text = `${textbookPrefix}${stylePrefix}${rawText}`;
+    const diffPrefix = !rawText.includes('【班型难度：')
+      ? buildClassDifficultyPromptPrefix(selectedDifficulty)
+      : '';
+    const text = `${textbookPrefix}${diffPrefix}${stylePrefix}${rawText}`;
     const ready = seededText ? !!seededText.trim() : hasWords;
     // `submitting` is render state: two calls before the next render would both
     // read false. The ref is what actually admits one create at a time.
@@ -694,6 +703,11 @@ export function ProLaunchPanel({
           <SlideStyleChip
             value={selectedSlideTheme}
             onChange={setSelectedSlideTheme}
+            disabled={submitting}
+          />
+          <ClassDifficultyChip
+            value={selectedDifficulty}
+            onChange={setSelectedDifficulty}
             disabled={submitting}
           />
           <div className="flex-1" />

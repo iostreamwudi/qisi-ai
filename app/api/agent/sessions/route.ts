@@ -24,6 +24,7 @@ import { withRequestOwner } from '@/lib/server/identity/with-owner';
 import { ownerRetiredResponse, ownerWriteErrorResponse } from '@/lib/persistence/owner-merges';
 import { buildRequestOrigin, isValidClassroomId } from '@/lib/server/classroom-storage';
 import { decodeCourseRefs } from '@/lib/workbench/course-refs';
+import { checkRateLimit } from '@/lib/qisi/rate-limit';
 
 export const runtime = 'nodejs';
 
@@ -112,6 +113,20 @@ export async function POST(req: NextRequest) {
     // rejected here rather than at claim time: a session created with a typo'd
     // skill would otherwise sit queued and then quietly build an ordinary
     // conversation. The runner's `findSkill` matches a reference by id OR name
+    // Abuse protection on public session creation (30 new sessions/hour per owner/IP)
+    const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
+    const rl = checkRateLimit(`agent-session:${ownerId}:${ip}`, 30, 60 * 60 * 1000);
+    if (!rl.allowed) {
+      return new NextResponse(
+        JSON.stringify({
+          success: false as const,
+          errorCode: 'RATE_LIMITED',
+          error: `会话发起过于频繁，请 ${Math.ceil(rl.retryAfterSeconds / 60)} 分钟后再试。`,
+        }),
+        { status: 429, headers: responseHeaders },
+      );
+    }
+
     // (a user skill's natural handle is `name`, `my-*`), so the route validates
     // with the same lookup and freezes the resolved id.
     let explicitSkillId = (body.skill ?? '').toString().trim() || undefined;
