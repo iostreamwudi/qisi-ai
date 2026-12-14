@@ -12,9 +12,12 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Camera,
+  ChevronDown,
   LayoutGrid,
   Loader2,
   MapPin,
+  Monitor,
+  MonitorPlay,
   Play,
   PlusCircle,
   Scissors,
@@ -38,7 +41,10 @@ import { useStageStore } from '@/lib/store';
 import type { Scene, SlideContent } from '@/lib/types/stage';
 import { useTeacherProfile } from '@/components/qisi/TeacherProfileDialog';
 import { SubjectAssetDrawer } from '@/components/qisi/SubjectAssetDrawer';
-import { ClassroomFullscreenPlayer } from '@/components/qisi/ClassroomFullscreenPlayer';
+import {
+  ClassroomFullscreenPlayer,
+  type PresentationMode,
+} from '@/components/qisi/ClassroomFullscreenPlayer';
 import { cn } from '@/lib/utils';
 
 function fileToDataUrl(file: File): Promise<string> {
@@ -74,6 +80,7 @@ export function SlideProductionToolbar({ compact = false }: { readonly compact?:
   const [assetDrawerOpen, setAssetDrawerOpen] = useState(false);
   const [questionDialogOpen, setQuestionDialogOpen] = useState(false);
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
+  const [presentationMode, setPresentationMode] = useState<PresentationMode>('presenter');
 
   // Insert-Question Dialog State
   const [qText, setQText] = useState('');
@@ -268,114 +275,162 @@ export function SlideProductionToolbar({ compact = false }: { readonly compact?:
   const btnBase = cn(
     'inline-flex shrink-0 items-center gap-1 rounded-full border text-[12px] font-medium transition-colors disabled:opacity-50',
     compact ? 'h-8 px-2.5' : 'h-8 px-2.5',
-    'border-border/80 bg-white/80 text-foreground hover:border-[#0e7490]/50 hover:bg-[#0e7490]/[0.07] hover:text-[#0e7490] dark:bg-zinc-800/80 dark:hover:text-cyan-300',
+    'border-border/80 bg-white/85 text-foreground hover:border-[#0e7490]/50 hover:bg-[#0e7490]/[0.07] hover:text-[#0e7490] dark:bg-zinc-800/80 dark:hover:text-cyan-300',
   );
 
   return (
-    <div className="flex shrink-0 items-center gap-1">
-      {/* 1. Single-Slide Quick Rescue Dropdown */}
-      {isSlideActive ? (
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              data-testid="qisi-slide-rescue-btn"
-              disabled={isGenerating || rescuing}
-              title="当前页不满意？一键 AI 重画、精简字数或换一套黄金版式"
-              className={btnBase}
+    <div className="flex shrink-0 items-center gap-1.5">
+      {/* Unified Compact "创作工具" Dropdown (always visible even in 65% split pane!) */}
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            data-testid="qisi-slide-rescue-btn"
+            disabled={isGenerating || rescuing}
+            title="单页急救（重画/精简/换版式）、拍照插例题页、内置 10 类矢量教具与合规地图"
+            className={btnBase}
+          >
+            {rescuing ? (
+              <Loader2 className="size-3.5 animate-spin text-[#0e7490]" />
+            ) : (
+              <Wand2 className="size-3.5 text-[#0e7490] dark:text-cyan-400" />
+            )}
+            <span>创作工具</span>
+            <ChevronDown className="size-3 opacity-60" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" sideOffset={8} className="w-[258px]">
+          <DropdownMenuLabel className="text-[11px] text-muted-foreground">
+            教具、地图与插题（随时补充）
+          </DropdownMenuLabel>
+          {isSlideActive ? (
+            <DropdownMenuItem
+              data-testid="qisi-subject-assets-btn"
+              onSelect={() => setAssetDrawerOpen(true)}
+              className="gap-2.5 cursor-pointer"
             >
-              {rescuing ? (
-                <Loader2 className="size-3.5 animate-spin text-[#0e7490]" />
-              ) : (
-                <Wand2 className="size-3.5 text-[#0e7490] dark:text-cyan-400" />
-              )}
-              <span className="hidden lg:inline">急救本页</span>
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" sideOffset={8} className="w-[220px]">
-            <DropdownMenuLabel className="text-[11px] text-muted-foreground">
-              单页快速急救（只改当前页）
-            </DropdownMenuLabel>
-            <DropdownMenuItem onSelect={() => void handleRescue('redraw')} className="gap-2 cursor-pointer">
-              <Sparkles className="size-3.5 text-amber-500" />
+              <MapPin className="size-4 text-emerald-600 shrink-0" />
               <div>
-                <div className="text-[12.5px] font-medium">重画本页</div>
-                <div className="text-[11px] text-muted-foreground">保留核心内容与配图，重排视觉</div>
+                <div className="text-[12.5px] font-medium">内置教具与地图（10 类）</div>
+                <div className="text-[11px] text-muted-foreground">
+                  标准中国/世界地图、单位圆、流程图、受力图
+                </div>
               </div>
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => void handleRescue('shorten')} className="gap-2 cursor-pointer">
-              <Scissors className="size-3.5 text-emerald-600" />
-              <div>
-                <div className="text-[12.5px] font-medium">精简字数</div>
-                <div className="text-[11px] text-muted-foreground">压缩 40% 冗余文字，增大留白</div>
+          ) : null}
+          <DropdownMenuItem
+            data-testid="qisi-insert-question-btn"
+            onSelect={() => setQuestionDialogOpen(true)}
+            className="gap-2.5 cursor-pointer"
+          >
+            <PlusCircle className="size-4 text-amber-600 shrink-0" />
+            <div>
+              <div className="text-[12.5px] font-medium">拍照 / 贴图插例题页</div>
+              <div className="text-[11px] text-muted-foreground">
+                Ctrl+V 截图识别原题，带点击分步揭示解析
               </div>
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => void handleRescue('relayout')} className="gap-2 cursor-pointer">
-              <LayoutGrid className="size-3.5 text-[#0e7490]" />
-              <div>
-                <div className="text-[12.5px] font-medium">换一套黄金版式</div>
-                <div className="text-[11px] text-muted-foreground">切换 10 套 K12 教学骨架不撞版</div>
+            </div>
+          </DropdownMenuItem>
+
+          {isSlideActive ? (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel className="text-[11px] text-muted-foreground">
+                单页快速急救（只改当前页）
+              </DropdownMenuLabel>
+              <DropdownMenuItem onSelect={() => void handleRescue('redraw')} className="gap-2.5 cursor-pointer">
+                <Sparkles className="size-3.5 text-amber-500 shrink-0" />
+                <div>
+                  <div className="text-[12.5px] font-medium">重画本页</div>
+                  <div className="text-[11px] text-muted-foreground">保留核心内容与配图，重排视觉</div>
+                </div>
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void handleRescue('shorten')} className="gap-2.5 cursor-pointer">
+                <Scissors className="size-3.5 text-emerald-600 shrink-0" />
+                <div>
+                  <div className="text-[12.5px] font-medium">精简字数</div>
+                  <div className="text-[11px] text-muted-foreground">压缩 40% 冗余文字，增大留白</div>
+                </div>
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void handleRescue('relayout')} className="gap-2.5 cursor-pointer">
+                <LayoutGrid className="size-3.5 text-[#0e7490] shrink-0" />
+                <div>
+                  <div className="text-[12.5px] font-medium">换一套黄金版式</div>
+                  <div className="text-[11px] text-muted-foreground">切换 10 套 K12 教学骨架不撞版</div>
+                </div>
+              </DropdownMenuItem>
+            </>
+          ) : null}
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      {/* Primary "▶ 上课" Dropdown: WPS Dual-Screen Presenter Mode vs Single-Screen Fullscreen */}
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            data-testid="qisi-fullscreen-present-btn"
+            title="开启课堂放映：支持 WPS 同款双屏演讲者模式（投屏隐藏提词稿）与单屏纯净全屏"
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-[#0e7490] px-3 text-[12px] font-semibold text-white shadow-2xs transition-colors hover:bg-[#0c637a]"
+          >
+            <Play className="size-3.5 fill-current" />
+            <span>上课</span>
+            <ChevronDown className="size-3 opacity-80" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" sideOffset={8} className="w-[272px]">
+          <DropdownMenuLabel className="text-[11px] text-muted-foreground">
+            选择教室放映模式
+          </DropdownMenuLabel>
+          <DropdownMenuItem
+            data-testid="qisi-present-dual-btn"
+            onSelect={() => {
+              setPresentationMode('presenter');
+              setFullscreenOpen(true);
+            }}
+            className="gap-2.5 cursor-pointer"
+          >
+            <MonitorPlay className="size-4 text-[#0e7490] shrink-0" />
+            <div>
+              <div className="text-[12.5px] font-semibold text-foreground">
+                演讲者模式（WPS 双屏 · 推荐）
               </div>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      ) : null}
-
-      {/* 2. Anytime Insert Question Slide */}
-      <button
-        type="button"
-        data-testid="qisi-insert-question-btn"
-        disabled={isGenerating}
-        onClick={() => setQuestionDialogOpen(true)}
-        title="拍照、粘贴截图或输入原题，随时插入一页带「点击揭示答案」的典例精讲页"
-        className={btnBase}
-      >
-        <PlusCircle className="size-3.5 text-amber-600 dark:text-amber-400" />
-        <span className="hidden xl:inline">插例题页</span>
-      </button>
-
-      {/* 3. Built-in Vector Maps & Parameterized STEM Asset Drawer */}
-      {isSlideActive ? (
-        <button
-          type="button"
-          data-testid="qisi-subject-assets-btn"
-          disabled={isGenerating}
-          onClick={() => setAssetDrawerOpen(true)}
-          title="插入或调参内置矢量世界地图、标准中国地图及 6 类理科 SVG 教具"
-          className={btnBase}
-        >
-          <MapPin className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-          <span className="hidden lg:inline">教具/地图</span>
-        </button>
-      ) : null}
-
-      {/* 4. Clean Classroom Fullscreen Mode */}
-      <button
-        type="button"
-        data-testid="qisi-fullscreen-present-btn"
-        onClick={() => setFullscreenOpen(true)}
-        title="进入干净全屏上课模式（支持翻页笔、激光笔、临时画笔、点击揭示解析与提词稿）"
-        className={cn(
-          'inline-flex shrink-0 items-center gap-1 rounded-full px-3 text-[12px] font-semibold text-white transition-colors',
-          compact ? 'h-8' : 'h-8',
-          'bg-[#0e7490] hover:bg-[#0c637a] shadow-2xs',
-        )}
-      >
-        <Play className="size-3.5 fill-current" />
-        <span>全屏上课</span>
-      </button>
+              <div className="text-[11px] text-muted-foreground">
+                独立纯净窗口投屏，提词稿与计时器仅教师可见
+              </div>
+            </div>
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            data-testid="qisi-present-single-btn"
+            onSelect={() => {
+              setPresentationMode('single');
+              setFullscreenOpen(true);
+            }}
+            className="gap-2.5 cursor-pointer"
+          >
+            <Monitor className="size-4 text-muted-foreground shrink-0" />
+            <div>
+              <div className="text-[12.5px] font-medium">单屏纯净全屏</div>
+              <div className="text-[11px] text-muted-foreground">
+                单块希沃大屏专用，默认隐藏提词稿防穿帮
+              </div>
+            </div>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
 
       {/* Subject Asset Drawer */}
       <SubjectAssetDrawer open={assetDrawerOpen} onOpenChange={setAssetDrawerOpen} />
 
-      {/* Classroom Fullscreen Presentation Player */}
+      {/* Classroom Presentation Player (Dual-Screen WPS Presenter + Single-Screen Fullscreen) */}
       <ClassroomFullscreenPlayer
         open={fullscreenOpen}
         onClose={() => setFullscreenOpen(false)}
         scenes={scenes}
         initialSceneId={currentSceneId}
+        stageId={stage?.id}
         courseTitle={stage?.name}
+        initialMode={presentationMode}
       />
 
       {/* Insert Question Slide Dialog */}

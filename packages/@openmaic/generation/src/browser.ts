@@ -44,3 +44,28 @@ export type {
   SlideVisualThemePreference,
   StickerEntry,
 } from './slide-visual-themes.js';
+export {
+  QISI_WIDGET_CATALOG,
+  decodeQisiWidgetAlt,
+  encodeQisiWidgetAlt,
+  renderQisiWidgetDataUrl,
+  renderQisiWidgetSvg,
+  resolveQisiWidgetSpec,
+} from './qisi-svg-widgets.js';
+export type {
+  ChinaMapParams,
+  CircuitDiagramParams,
+  CoordPlaneParams,
+  FormulaFlowchartNode,
+  FormulaFlowchartParams,
+  GeometryFigureParams,
+  MapPin,
+  MathBarModelParams,
+  NumberLineParams,
+  PhysicsForceParams,
+  QisiWidgetCatalogItem,
+  QisiWidgetConfig,
+  QisiWidgetKind,
+  UnitCircleParams,
+  WorldMapParams,
+} from './qisi-svg-widgets.js';

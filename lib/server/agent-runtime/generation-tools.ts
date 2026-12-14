@@ -757,14 +757,106 @@ export function buildGenerationTools(deps: GenerationToolDeps): AgentTool<never,
     },
   };
 
-  return [generateScene, listScenes, generateActionsTool, duplicateScene] as unknown as AgentTool<
-    never,
-    never
-  >[];
+  const BatchSceneItem = Type.Object({
+    order: Type.Integer({ minimum: 1 }),
+    title: Type.String({ minLength: 1 }),
+    type: Type.Optional(
+      Type.Union([
+        Type.Literal('slide'),
+        Type.Literal('quiz'),
+        Type.Literal('interactive'),
+        Type.Literal('pbl'),
+      ]),
+    ),
+    brief: Type.String({ minLength: 1 }),
+    materialFacts: Type.Optional(Type.Array(Type.String())),
+    design: Type.Optional(Type.String()),
+  });
+
+  const BatchScenesParams = Type.Object({
+    stageId: Type.String({ description: COURSE_STAGE_ID_DESCRIPTION }),
+    scenes: Type.Array(BatchSceneItem, {
+      minItems: 1,
+      maxItems: 6,
+      description: 'Up to 6 scenes to generate in 3-way parallel batches (recommended: 3 slides per batch).',
+    }),
+  });
+
+  const generateScenesBatch: AgentTool<typeof BatchScenesParams, Record<string, unknown>> = {
+    name: 'generate_scenes_batch',
+    label: '批量并发生成课件页（3路并发提速）',
+    description:
+      'Generate 2–6 slide pages for a stage in parallel (3 at a time) to deliver a complete courseware ~3x faster than serial generate_scene calls. Use after the outline is confirmed.',
+    parameters: BatchScenesParams,
+    async execute(callId, params, signal, onUpdate) {
+      const items = [...params.scenes].sort((a, b) => a.order - b.order);
+      const CONCURRENCY = 3;
+      const summaries: string[] = [];
+      let succeeded = 0;
+      let failed = 0;
+
+      for (let start = 0; start < items.length; start += CONCURRENCY) {
+        const chunk = items.slice(start, start + CONCURRENCY);
+        const settled = await Promise.all(
+          chunk.map(async (item, offset) => {
+            const subCallId = `${callId}_b${start + offset}`;
+            try {
+              const res = await generateScene.execute(
+                subCallId,
+                {
+                  stageId: params.stageId,
+                  order: item.order,
+                  title: item.title,
+                  type: item.type ?? 'slide',
+                  brief: item.brief,
+                  materialFacts: item.materialFacts,
+                  design: item.design,
+                },
+                signal,
+                onUpdate,
+              );
+              const textBlock = res.content.find((c) => c.type === 'text') as
+                | { type: 'text'; text: string }
+                | undefined;
+              const isErr = Boolean((res.details as { isError?: boolean } | undefined)?.isError);
+              return { order: item.order, title: item.title, ok: !isErr, msg: textBlock?.text ?? 'OK' };
+            } catch (err) {
+              return {
+                order: item.order,
+                title: item.title,
+                ok: false,
+                msg: err instanceof Error ? err.message : '生成失败',
+              };
+            }
+          }),
+        );
+        for (const r of settled) {
+          if (r.ok) succeeded += 1;
+          else failed += 1;
+          summaries.push(`第 ${r.order} 页《${r.title}》: ${r.ok ? '✅ 成功' : '❌ 失败'} (${r.msg.slice(0, 90)})`);
+        }
+      }
+
+      return result(
+        `批量并发生成完成（成功 ${succeeded}/${items.length}，失败 ${failed}）：\n${summaries.join('\n')}`,
+        { stageId: params.stageId, succeeded, failed, total: items.length },
+        succeeded === 0,
+      );
+    },
+  };
+
+  return [
+    generateScene,
+    generateScenesBatch,
+    listScenes,
+    generateActionsTool,
+    duplicateScene,
+  ] as unknown as AgentTool<never, never>[];
 }
 
 export const GENERATION_TOOL_NAMES = [
   'generate_scene',
+  'generate_scenes_batch',
   'list_scenes',
   'generate_actions',
   'duplicate_scene',

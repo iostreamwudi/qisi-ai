@@ -22,6 +22,7 @@ import {
   isPlainSharpRectanglePath,
   resolveStickerReference,
 } from './slide-visual-themes.js';
+import { resolveQisiWidgetSpec } from './qisi-svg-widgets.js';
 
 const CANVAS_W = 1000;
 const CANVAS_H = 562.5;
@@ -133,7 +134,30 @@ export function sanitizeSlideElements(
       }
     }
 
-    // 1b. Resolve & validate built-in cute SVG stickers (`sticker:<id>` -> `/stickers/<id>.svg`)
+    // 1b. Resolve deterministic Qisi SVG vector widgets (`widget:<kind>` or `el.widget`)
+    if (raw.type === 'image' || (raw as unknown as { widget?: unknown }).widget) {
+      const anyRaw = raw as unknown as PPTImageElement & { widget?: unknown; alt?: string };
+      const widgetResolved = resolveQisiWidgetSpec(anyRaw.src, anyRaw.widget);
+      if (widgetResolved) {
+        const w = Math.max(160, Math.min(880, Number(anyRaw.width) || 440));
+        const h = Math.max(120, Math.min(460, Number(anyRaw.height) || 320));
+        list.push({
+          id: anyRaw.id || `qisi_w_${list.length}`,
+          type: 'image',
+          left: Math.max(SAFE_MIN_X, Math.min(SAFE_MAX_X - w, Number(anyRaw.left) || 60)),
+          top: Math.max(SAFE_MIN_Y, Math.min(SAFE_MAX_Y - h, Number(anyRaw.top) || 120)),
+          width: w,
+          height: h,
+          rotate: 0,
+          fixedRatio: true,
+          src: widgetResolved.src,
+          alt: widgetResolved.alt,
+        } as PPTImageElement);
+        continue;
+      }
+    }
+
+    // 1c. Resolve & validate built-in cute SVG stickers (`sticker:<id>` -> `/stickers/<id>.svg`)
     if (raw.type === 'image') {
       const img = raw as PPTImageElement;
       const stickerResolved = resolveStickerReference(img.src || '');
@@ -452,5 +476,127 @@ export function sanitizeSlideElements(
     }
   }
 
-  return list as unknown as GeneratedSlideData['elements'];
+  // 9. Remove giant decorative background blobs/circles overlapping top badges or titles
+  //    AND remove runaway stray horizontal lines shooting across two separate main cards
+  const mainCards = list.filter(
+    (el): el is PPTShapeElement =>
+      el.type === 'shape' && el.width >= 260 && el.height >= 200 && el.width < 820,
+  );
+  const cleanedList: PPTElement[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const el = list[i];
+    // Drop huge empty circular decorative shapes (e.g. 300x300 gray blob behind badges)
+    if (
+      el.type === 'shape' &&
+      !stripHtml(el.text?.content || '') &&
+      el.width >= 180 &&
+      el.height >= 180 &&
+      Math.abs(el.width - el.height) <= 24 &&
+      /(?:A\s*\d|C\s*\d)/i.test(el.path || '')
+    ) {
+      const overlapsTextOrBadge = list.some(
+        (other, j) =>
+          j !== i &&
+          (other.type === 'text' || (other.type === 'shape' && stripHtml(other.text?.content || '').length > 0)) &&
+          boxesOverlapArea(el, other) > 400,
+      );
+      if (overlapsTextOrBadge) continue;
+    }
+
+    // Drop runaway axis/connector lines that shoot out of one main card straight into another card
+    if (el.type === 'line' && mainCards.length >= 2) {
+      const lx1 = el.left + (el.start?.[0] ?? 0);
+      const ly1 = el.top + (el.start?.[1] ?? 0);
+      const lx2 = el.left + (el.end?.[0] ?? 0);
+      const ly2 = el.top + (el.end?.[1] ?? 0);
+      const minX = Math.min(lx1, lx2);
+      const maxX = Math.max(lx1, lx2);
+      const minY = Math.min(ly1, ly2);
+      const maxY = Math.max(ly1, ly2);
+      const isMostlyHorizontal = Math.abs(ly2 - ly1) <= 12 && maxX - minX >= 140;
+      if (isMostlyHorizontal) {
+        const crossedCards = mainCards.filter(
+          (c) =>
+            minY >= c.top - 6 &&
+            maxY <= c.top + c.height + 6 &&
+            maxX > c.left + 8 &&
+            minX < c.left + c.width - 8,
+        );
+        if (crossedCards.length >= 2) {
+          // Stray line shooting across two separate side-by-side panels (like Slide 03 y-axis typo!)
+          continue;
+        }
+      }
+    }
+
+    cleanedList.push(el);
+  }
+
+  return cleanedList as unknown as GeneratedSlideData['elements'];
+}
+
+/**
+ * Post-generation integrity gate: detects mid-JSON truncation artifacts such as
+ * empty unlabelled cards or dangling trailing empty boxes so the generator can
+ * reject and automatically retry instead of rendering half-finished broken slides!
+ */
+export function detectSlideIntegrityIssues(rawElements: GeneratedSlideData['elements']): string[] {
+  const list = rawElements as unknown as PPTElement[];
+  const issues: string[] = [];
+  if (!Array.isArray(list) || list.length === 0) {
+    return ['empty_slide'];
+  }
+
+  const contentBoxes = list.filter(
+    (el) =>
+      el.type === 'text' ||
+      el.type === 'image' ||
+      el.type === 'latex' ||
+      el.type === 'table' ||
+      el.type === 'chart' ||
+      (el.type === 'shape' && stripHtml(el.text?.content || '').length > 0),
+  );
+
+  // Check for medium/large light cards that have ZERO text/content inside them
+  let blankCardCount = 0;
+  for (let i = 0; i < list.length; i++) {
+    const el = list[i];
+    if (el.type !== 'shape') continue;
+    if (stripHtml(el.text?.content || '').length > 0) continue;
+    // Narrow accent strips (width<=20 or height<=14) are decorative bars, not cards
+    if (el.width < 110 || el.height < 36) continue;
+    // Skip full-canvas backdrops
+    if (el.width >= 860 && el.height >= 420) continue;
+
+    const hasInnerContent = contentBoxes.some((cb) => {
+      if (cb === el) return false;
+      const cw = 'width' in cb ? cb.width : 0;
+      const ch = 'height' in cb ? cb.height : 0;
+      if (cw <= 0 || ch <= 0) return false;
+      // Ignore tiny standalone step numbers ("1","2") as the ONLY content of a tall card
+      if (
+        el.height >= 100 &&
+        cb.type === 'shape' &&
+        cw <= 52 &&
+        ch <= 52 &&
+        /^[0-9A-Z?？]{1,2}$/.test(stripHtml(cb.text?.content || ''))
+      ) {
+        return false;
+      }
+      const overlap = boxesOverlapArea(el, { left: cb.left, top: cb.top, width: cw, height: ch });
+      return overlap > 120;
+    });
+
+    if (!hasInnerContent) {
+      blankCardCount += 1;
+      if (i === list.length - 1 || i === list.length - 2) {
+        issues.push(`trailing_blank_card_${el.id || i}`);
+      }
+    }
+  }
+
+  if (blankCardCount > 0 && issues.length === 0) {
+    issues.push(`blank_cards_${blankCardCount}`);
+  }
+  return issues;
 }

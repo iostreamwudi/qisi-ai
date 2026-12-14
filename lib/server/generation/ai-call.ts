@@ -32,12 +32,18 @@ export function createGenerationAiCall(
             ],
           }
         : { prompt: userPrompt };
+    // Guarantee at least 16,384 output tokens for rich K12 slide/scene generation so
+    // complex math/physics slides NEVER get truncated mid-JSON leaving blank cards!
+    const effectiveMaxTokens =
+      source.startsWith('scene-content') || source === 'scene-outlines-stream'
+        ? Math.max(modelInfo?.outputWindow ?? 0, 16_384)
+        : modelInfo?.outputWindow;
     const result = await callLLM(
       {
         model,
         system: systemPrompt,
         ...input,
-        maxOutputTokens: modelInfo?.outputWindow,
+        maxOutputTokens: effectiveMaxTokens,
         maxRetries: 0,
         abortSignal: options?.abortSignal,
       },

@@ -36,7 +36,10 @@ import { postProcessInteractiveHtml } from './interactive-post-processor.js';
 import { findInteractiveScriptSyntaxFailure } from './interactive-script-validator.js';
 import { parseActionsFromStructuredOutput } from './action-parser.js';
 import { parseJsonResponse } from './json-repair.js';
-import { sanitizeSlideElements } from './slide-layout-sanitizer.js';
+import {
+  detectSlideIntegrityIssues,
+  sanitizeSlideElements,
+} from './slide-layout-sanitizer.js';
 import { resolveStickerReference } from './slide-visual-themes.js';
 import {
   buildCourseContext,
@@ -814,29 +817,93 @@ async function generateSlideContent(
       `Return the full updated slide content in the same schema.`;
   }
 
-  const qisiK12BlueprintRules = `\n\n## Qisi AI K12 黄金版式与视觉铁律（必须严格遵守）
-- **10 套教学黄金版式轮换（严禁连续两页撞版）**：在以下骨架间按教学环节轮换：
-  1. 情境封面页（左上教材版本徽章 + 左侧主副标题 + 右侧贴纸/视觉留白）
-  2. 核心概念双栏卡（55/45 双圆角卡：左定义条件 + 右生活类比）
-  3. 三阶探秘阶梯卡（3 等宽圆角卡 + 顶部居中正圆序号 1/2/3）
-  4. 左图右解 60/40 分栏（左 520px 视觉区 + 右 3 张紧凑要点卡）
-  5. 易错迷思红绿对比卡（左❌误区 + 中 VS 徽章 + 右✅科学正解）
-  6. 典例精讲与分步揭示页（上通栏题干 + 左下思路点拨 + 右下规范解答，解答文本框 id 必须以 qisi-reveal-1 开头以支持全屏点击揭示）
-  7. 实验探究四宫格（猜想 / 器材与控制变量 / 现象 / 结论误差）
-  8. 公式推导拆解板（中上居中大公式板 + 下方 3 张符号/单位/边界卡）
-  9. 时间轴/因果链演化（横向 4 节点卡片）
-  10. 课堂小结与分层闯关页（左板书知识树 + 右基础/进阶两张分层作业卡）
-- **小/初/高强视觉分化**：
-  - 小学：大圆角（18-20px）、超大字号（标题 34-38px、正文 ≥20px）、每页 ≤45 字、多生活类比、留白 ≥40%。
-  - 初中：轻盈手账圆角（14-16px）、正文 17-19px、重易错对比与实验控制变量。
-  - 高中：克制微圆角（10-12px）、严谨逻辑与公式推导板、正文 16-18px、留足演算空间。
-- **严禁出错铁律**：
-  - 严禁用 ASCII 字符 \`{\` \`}\` 或空格手拼大括号/数轴/电路/受力图。
-  - **地图合规红线**：严禁自由手绘中国地图轮廓！涉及中国地图请留白视觉框并提示老师点击右上角「教具/地图」一键插入内置标准中国地图。
-  - 序号圆形徽章文字必须严格居中，所有文本留足余量绝不溢出裁剪。`;
+  const qisiK12BlueprintRules = `\n\n## Qisi AI K12 黄金版式、内置矢量教具与防截断铁律（必须严格遵守）
+1. **单页元素硬上限（防截断零空卡）**：
+   - 无论小学、初中还是高中竞赛课，**每页元素总数必须控制在 ≤ 18 个核心元素**！绝不允许一页塞 30 个细碎小框和几十根连线导致 JSON 截断或出现空白卡片！长推导请自然拆成相邻两页，每页聚焦 1 个核心结构。
+2. **严禁手画复杂数理几何与流程图 → 必须直接调用内置确定性 SVG 教具！**
+   - 当本页需要 **单位圆/三角旋转图、公式推导流程图、坐标系/函数图像、物理受力分析图、电路图、几何图形、数轴、线段图、标准中国地图或世界地图** 时，**严禁用 10+ 根 raw \`line\`/小 \`shape\` 手拼坐标！**
+   - 请直接输出 1 个 \`type: "image"\` 元素，并附带 \`src: "widget:<kind>"\` 与 \`widget: { kind, params }\`（系统会自动渲染为 100% 零穿模的高清矢量 SVG，且老师后续可实时调参）：
+     - 单位圆旋转：\`{"type":"image","left":60,"top":132,"width":410,"height":364,"src":"widget:unit_circle","widget":{"kind":"unit_circle","params":{"title":"两次旋转的坐标合成","angleAlphaDeg":32,"angleBetaDeg":36,"showBeta":true,"showProjections":true,"footerFormula":"P(θ)=(cosθ,sinθ)"}}}\`
+     - 公式推导/思维流程图：\`{"type":"image","left":495,"top":132,"width":445,"height":364,"src":"widget:formula_flowchart","widget":{"kind":"formula_flowchart","params":{"title":"公式生成链","steps":[{"title":"旋转坐标·复数同构","tone":"slate"},{"title":"和差角公式","edgeLabel":"坐标合成","tone":"mint"},{"title":"二倍角·降幂公式","edgeLabel":"特例/反解","tone":"blue"}],"branches":[{"edgeLabel":"投影归一","title":"辅助角公式","tone":"blue"},{"edgeLabel":"和差化积","title":"积化和差公式","tone":"amber"}]}}}\`
+     - 其余可用 kind：\`coord_plane\` / \`physics_force\` / \`circuit_diagram\` / \`geometry_figure\` / \`number_line\` / \`math_bar_model\` / \`china_map\`（唯一合规中国地图，含台湾及南海九段线）/ \`world_map\`。
+3. **小/初/高强视觉分化与高中理性克制铁律**：
+   - **小学**：奶油暖底、大圆角（18-20px）、超大字号（标题 34-38px、正文 ≥20px）、每页 ≤45 字、允许萌系贴纸。
+   - **初中**：清新薄荷/晴空手账底、圆角 14-16px、正文 17-19px、重易错红绿对比与实验控制变量。
+   - **高中 / 竞赛班**：**理性学术微质感**——温润象牙白底（#FAF9F6）、克制圆角（10-12px）、左侧细色条卡片、高对比度公式聚焦框；**严禁画大块灰色装饰底圆压住左上角徽章、严禁画波浪卡通装饰线或幼稚贴纸！**
+4. **10 套教学黄金版式轮换（严禁连续撞版）** & **典例答案点击揭示**：
+   - 轮换使用：情境封面 / 概念双栏 / 三阶阶梯 / 左图右解 / 红绿易错对比 / 典例分步揭示 / 实验四宫格 / 公式拆解板 / 时间因果链 / 小结分层闯关。
+   - 若本页含参考答案或规范解析，将解答文本框 \`id\` 命名为 \`qisi-reveal-1\`、\`qisi-reveal-2\` 以支持全屏上课时点击分步揭示。`;
 
-  const response = await aiCall(`${prompts.system}${qisiK12BlueprintRules}`, userPrompt, visionImages);
-  const generatedData = parseJsonResponse<GeneratedSlideData>(response);
+  const isRawJsonTruncated = (raw: string): boolean => {
+    const t = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    if (!t.includes('{')) return true;
+    const start = t.indexOf('{');
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    for (let i = start; i < t.length; i += 1) {
+      const ch = t[i];
+      if (esc) {
+        esc = false;
+        continue;
+      }
+      if (ch === '\\' && inStr) {
+        esc = true;
+        continue;
+      }
+      if (ch === '"') {
+        inStr = !inStr;
+        continue;
+      }
+      if (!inStr) {
+        if (ch === '{' || ch === '[') depth += 1;
+        else if (ch === '}' || ch === ']') {
+          depth -= 1;
+          if (depth === 0) return false;
+        }
+      }
+    }
+    return depth !== 0;
+  };
+
+  const fullSystemPrompt = `${prompts.system}${qisiK12BlueprintRules}`;
+  let response = await aiCall(fullSystemPrompt, userPrompt, visionImages);
+  let generatedData = parseJsonResponse<GeneratedSlideData>(response);
+
+  // Truncation / Blank-Card Quality Gate: if the raw JSON was truncated mid-stream OR
+  // sanitized elements contain blank unlabelled cards, automatically retry ONCE with
+  // a strict compact-element recovery prompt so half-finished slides NEVER reach the canvas!
+  const needsIntegrityRetry = (() => {
+    if (!generatedData || !Array.isArray(generatedData.elements) || generatedData.elements.length === 0) {
+      return 'empty_or_unparseable';
+    }
+    if (isRawJsonTruncated(response)) {
+      return 'truncated_json';
+    }
+    const previewFixed = fixElementDefaults(generatedData.elements, assignedImages, log);
+    const previewSanitized = sanitizeSlideElements(previewFixed);
+    const issues = detectSlideIntegrityIssues(previewSanitized);
+    return issues.length > 0 ? issues.join(',') : null;
+  })();
+
+  if (needsIntegrityRetry) {
+    log.warn(
+      `Slide integrity gate triggered (${needsIntegrityRetry}) for "${outline.title}" — retrying once with compact schema`,
+    );
+    const retryPrompt =
+      `${userPrompt}\n\n【⚠️ 自动质检重试指令】\n` +
+      `你上一次生成的 JSON 触发了质量门禁（原因：${needsIntegrityRetry}），出现了截断或空白卡片！\n` +
+      `本次必须严格遵守：\n` +
+      `1. 整页元素总数严格控制在 10–16 个以内，保证 JSON 100% 完整闭合；\n` +
+      `2. 每一张卡片都必须有清晰完整的标题与正文，绝不允许出现空卡片或只有编号没有文字的残缺卡片；\n` +
+      `3. 若需要单位圆、坐标系、流程图或受力图，直接用单个 image 元素调用 src="widget:unit_circle" 或 widget:{kind:"formula_flowchart",params:{...}}，严禁用几十根 line 手拼！`;
+    const retryResponse = await aiCall(fullSystemPrompt, retryPrompt, visionImages);
+    const retryData = parseJsonResponse<GeneratedSlideData>(retryResponse);
+    if (retryData && Array.isArray(retryData.elements) && retryData.elements.length > 0) {
+      response = retryResponse;
+      generatedData = retryData;
+    }
+  }
 
   if (!generatedData || !generatedData.elements || !Array.isArray(generatedData.elements)) {
     log.error(`Failed to parse AI response for: ${outline.title}`);

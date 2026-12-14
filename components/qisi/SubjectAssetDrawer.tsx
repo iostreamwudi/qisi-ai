@@ -41,7 +41,7 @@ export function SubjectAssetDrawer({
   const currentScene = useStageStore((s) => s.getCurrentScene());
   const updateScene = useStageStore((s) => s.updateScene);
 
-  const [category, setCategory] = useState<'全部' | '地理地图' | '数学教具' | '物理教具'>('全部');
+  const [category, setCategory] = useState<'全部' | '地理地图' | '数学教具' | '物理教具' | '思维导图'>('全部');
   const [editingElementId, setEditingElementId] = useState<string | null>(null);
   const [config, setConfig] = useState<QisiWidgetConfig>(QISI_WIDGET_CATALOG[0].defaultConfig);
 
@@ -186,7 +186,7 @@ export function SubjectAssetDrawer({
             ) : null}
 
             <div className="flex flex-wrap gap-1">
-              {(['全部', '地理地图', '数学教具', '物理教具'] as const).map((tab) => (
+              {(['全部', '数学教具', '思维导图', '物理教具', '地理地图'] as const).map((tab) => (
                 <button
                   key={tab}
                   type="button"
@@ -308,6 +308,140 @@ function WidgetParamForm({
   readonly config: QisiWidgetConfig;
   readonly onChange: (next: QisiWidgetConfig) => void;
 }) {
+  if (config.kind === 'unit_circle') {
+    const p = config.params;
+    return (
+      <div className="space-y-3 text-[12.5px]">
+        <input
+          type="text"
+          value={p.title}
+          onChange={(e) => onChange({ kind: 'unit_circle', params: { ...p, title: e.target.value } })}
+          placeholder="图标题"
+          className="h-8 w-full rounded-lg border border-border px-2.5"
+        />
+        <div className="grid grid-cols-2 gap-3">
+          <label className="space-y-1">
+            <span className="text-[11.5px] text-muted-foreground">旋转角 α = {p.angleAlphaDeg}°</span>
+            <input
+              type="range"
+              min={10}
+              max={85}
+              value={p.angleAlphaDeg}
+              onChange={(e) =>
+                onChange({ kind: 'unit_circle', params: { ...p, angleAlphaDeg: Number(e.target.value) } })
+              }
+              className="w-full"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-[11.5px] text-muted-foreground">旋转角 β = {p.angleBetaDeg}°</span>
+            <input
+              type="range"
+              min={10}
+              max={80}
+              value={p.angleBetaDeg}
+              onChange={(e) =>
+                onChange({ kind: 'unit_circle', params: { ...p, angleBetaDeg: Number(e.target.value) } })
+              }
+              className="w-full"
+            />
+          </label>
+        </div>
+        <div className="flex gap-4">
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={p.showBeta}
+              onChange={(e) => onChange({ kind: 'unit_circle', params: { ...p, showBeta: e.target.checked } })}
+            />
+            <span>显示二次旋转 β 与 P(α+β)</span>
+          </label>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={p.showProjections}
+              onChange={(e) =>
+                onChange({ kind: 'unit_circle', params: { ...p, showProjections: e.target.checked } })
+              }
+            />
+            <span>显示 cos/sin 投影虚线</span>
+          </label>
+        </div>
+        <input
+          type="text"
+          value={p.footerFormula}
+          onChange={(e) =>
+            onChange({ kind: 'unit_circle', params: { ...p, footerFormula: e.target.value } })
+          }
+          placeholder="底部核心公式胶囊"
+          className="h-8 w-full rounded-lg border border-border px-2.5"
+        />
+      </div>
+    );
+  }
+
+  if (config.kind === 'formula_flowchart') {
+    const p = config.params;
+    return (
+      <div className="space-y-2.5 text-[12.5px]">
+        <input
+          type="text"
+          value={p.title}
+          onChange={(e) =>
+            onChange({ kind: 'formula_flowchart', params: { ...p, title: e.target.value } })
+          }
+          placeholder="流程图标题"
+          className="h-8 w-full rounded-lg border border-border px-2.5"
+        />
+        {p.steps.map((st, idx) => (
+          <div key={idx} className="grid grid-cols-[1fr_110px] gap-1.5">
+            <input
+              type="text"
+              value={st.title}
+              onChange={(e) => {
+                const steps = p.steps.map((s, i) => (i === idx ? { ...s, title: e.target.value } : s));
+                onChange({ kind: 'formula_flowchart', params: { ...p, steps } });
+              }}
+              placeholder={`节点 ${idx + 1} 文字`}
+              className="h-8 rounded-lg border border-border px-2"
+            />
+            <input
+              type="text"
+              value={st.edgeLabel || ''}
+              onChange={(e) => {
+                const steps = p.steps.map((s, i) =>
+                  i === idx ? { ...s, edgeLabel: e.target.value } : s,
+                );
+                onChange({ kind: 'formula_flowchart', params: { ...p, steps } });
+              }}
+              placeholder="箭头标签"
+              className="h-8 rounded-lg border border-border px-2"
+            />
+          </div>
+        ))}
+        {(p.branches ?? []).length > 0 ? (
+          <div className="grid grid-cols-2 gap-1.5 pt-1">
+            {(p.branches ?? []).map((br, idx) => (
+              <input
+                key={idx}
+                type="text"
+                value={br.title}
+                onChange={(e) => {
+                  const branches = (p.branches ?? []).map((b, i) =>
+                    i === idx ? { ...b, title: e.target.value } : b,
+                  );
+                  onChange({ kind: 'formula_flowchart', params: { ...p, branches } });
+                }}
+                placeholder={`底部分支 ${idx + 1}`}
+                className="h-8 rounded-lg border border-border px-2"
+              />
+            ))}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
   if (config.kind === 'china_map') {
     const p = config.params;
     const toggleRegion = (reg: string) => {

@@ -29,6 +29,14 @@ export type {
 } from './scene-prompts.js';
 export { buildCompleteScene } from './scene-builder.js';
 export { sanitizeSlideElements } from './slide-layout-sanitizer.js';
+export {
+  QISI_WIDGET_CATALOG,
+  decodeQisiWidgetAlt,
+  encodeQisiWidgetAlt,
+  renderQisiWidgetDataUrl,
+  renderQisiWidgetSvg,
+  resolveQisiWidgetSpec,
+} from './qisi-svg-widgets.js';
 export type { BuildCompleteSceneOptions } from './scene-builder.js';
 export {
   DEFAULT_MAX_DELAY_MS,
