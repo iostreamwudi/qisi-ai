@@ -2328,6 +2328,7 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
                 }}
                 totalActions={totalActions}
                 currentActionIndex={currentPlaybackActionIndex ?? 0}
+                currentScene={currentScene}
                 currentSceneIndex={currentSceneIndex}
                 scenesCount={totalScenesCount}
                 whiteboardOpen={whiteboardOpen}

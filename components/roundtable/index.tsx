@@ -57,6 +57,7 @@ import { useStageStore } from '@/lib/store';
 import { exportTeacherScriptDocx } from '@/lib/qisi/export-script-docx';
 import { FileDown } from 'lucide-react';
 import type { SpeechAction } from '@/lib/types/action';
+import type { Scene } from '@/lib/types/stage';
 import { DEFAULT_TEACHER_AVATAR, DEFAULT_USER_AVATAR } from '@/components/roundtable/constants';
 import type { DiscussionAction } from '@/lib/types/action';
 import type { EngineMode, PlaybackView } from '@/lib/playback';
@@ -122,6 +123,7 @@ interface RoundtableProps {
   readonly totalActions?: number;
   readonly currentActionIndex?: number;
   // Toolbar props (merged from CanvasArea)
+  readonly currentScene?: Scene | null;
   readonly currentSceneIndex?: number;
   readonly scenesCount?: number;
   readonly whiteboardOpen?: boolean;
@@ -206,6 +208,7 @@ export function Roundtable({
   isDiscussionPaused,
   onDiscussionPause,
   onDiscussionResume,
+  currentScene: currentSceneProp,
   currentSceneIndex = 0,
   scenesCount = 1,
   whiteboardOpen = false,
@@ -235,12 +238,15 @@ export function Roundtable({
   const stageScenes = useStageStore((s) => s.scenes);
   const stageCurrentSceneId = useStageStore((s) => s.currentSceneId);
   const currentSceneObj =
+    currentSceneProp ??
     stageScenes.find((sc) => sc.id === stageCurrentSceneId) ??
     stageScenes[currentSceneIndex] ??
     stageScenes[0];
-  const activeSceneIdx = currentSceneObj
-    ? Math.max(0, stageScenes.findIndex((sc) => sc.id === currentSceneObj.id))
-    : Math.max(0, currentSceneIndex);
+  const matchedSceneIdx = currentSceneObj
+    ? stageScenes.findIndex((sc) => sc.id === currentSceneObj.id)
+    : -1;
+  const activeSceneIdx =
+    matchedSceneIdx >= 0 ? matchedSceneIdx : Math.max(0, currentSceneIndex);
   const activePageNum = activeSceneIdx + 1;
   const totalPagesCount = Math.max(stageScenes.length, scenesCount, 1);
   const currentSceneSpeeches = (currentSceneObj?.actions ?? [])
@@ -386,7 +392,7 @@ export function Roundtable({
     if (bubbleScrollRef.current) {
       bubbleScrollRef.current.scrollTop = 0;
     }
-  }, [currentSceneObj?.id]);
+  }, [currentSceneObj?.id, activePageNum]);
 
   // Auto-scroll bubble: keep latest streaming text visible during live/discussion flow
   useEffect(() => {
@@ -1762,40 +1768,35 @@ export function Roundtable({
                 next one mounts. Two separate groups would briefly stack both in
                 this vertically centered column, shifting the new bubble when the
                 old one unmounts. */}
-              <AnimatePresence mode="wait">
-                {Boolean(0) && showSuggestedReplies && !overStage ? (
-                  <motion.div
-                    key="suggested-replies"
-                    data-testid="cue-user-suggested-bubble"
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -8, transition: { duration: 0.12 } }}
-                    transition={{ duration: 0.2, ease: [0.21, 1, 0.36, 1] }}
-                    className="w-full flex justify-end relative z-10"
-                  >
-                    {/* On wide stages the width stops short of the centered mic cue */}
-                    {suggestedReplies(
-                      'w-full @[36rem]:w-[min(420px,calc(50%-3.5rem))] max-h-[var(--dock-bubble-max,110px)] shadow-sm @max-[36rem]:pl-2 @max-[36rem]:pr-3',
-                    )}
-                  </motion.div>
-                ) : (
-                  <motion.div
-                    key={`teacher-teleprompter-${currentSceneObj?.id ?? 'none'}`}
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -6, transition: { duration: 0.12 } }}
-                    transition={{ duration: 0.18 }}
-                    className="w-full flex items-center relative z-10"
-                  >
-                    {(() => {
-                      const activeText = (lectureSpeech ?? '').trim();
-                      const paragraphs =
-                        currentSceneSpeeches.length > 0
-                          ? currentSceneSpeeches
-                          : activeText
-                            ? [activeText]
-                            : [];
-                      const activeIndex = activeText
+              {Boolean(0) && showSuggestedReplies && !overStage ? (
+                <div
+                  key="suggested-replies"
+                  data-testid="cue-user-suggested-bubble"
+                  className="w-full flex justify-end relative z-10"
+                >
+                  {suggestedReplies(
+                    'w-full @[36rem]:w-[min(420px,calc(50%-3.5rem))] max-h-[var(--dock-bubble-max,110px)] shadow-sm @max-[36rem]:pl-2 @max-[36rem]:pr-3',
+                  )}
+                </div>
+              ) : (
+                <div
+                  key={`teacher-teleprompter-${currentSceneObj?.id ?? 'none'}-${activePageNum}`}
+                  data-testid="teacher-teleprompter-panel"
+                  data-scene-id={currentSceneObj?.id ?? ''}
+                  data-page-num={activePageNum}
+                  className="w-full flex items-center relative z-10"
+                >
+                  {(() => {
+                    const isPlayingLecture = engineMode === 'playing';
+                    const activeText = isPlayingLecture ? (lectureSpeech ?? '').trim() : '';
+                    const paragraphs =
+                      currentSceneSpeeches.length > 0
+                        ? currentSceneSpeeches
+                        : activeText
+                          ? [activeText]
+                          : [];
+                    const activeIndex =
+                      isPlayingLecture && activeText
                         ? paragraphs.findIndex(
                             (p) =>
                               p === activeText ||
@@ -1803,38 +1804,30 @@ export function Roundtable({
                               activeText.includes(p),
                           )
                         : -1;
-                      const totalChars = paragraphs.reduce((acc, s) => acc + s.length, 0);
-                      return (
-                        <div className="relative px-5 pt-2.5 pb-3 rounded-2xl text-[14.5px] leading-[1.82] border w-full max-w-[1040px] flex flex-col min-h-[var(--dock-bubble-min,118px)] max-h-[var(--dock-bubble-max,196px)] bg-white/95 dark:bg-gray-900/95 border-stone-200/90 dark:border-gray-700/70 shadow-xs text-stone-700 dark:text-gray-200">
-                          <div className="flex items-center justify-between gap-3 mb-2 shrink-0 border-b border-stone-100 dark:border-gray-800 pb-1.5">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span className="inline-flex shrink-0 items-center px-2 py-0.5 rounded-full bg-[#0e7490] text-white text-[11px] font-semibold tabular-nums">
-                                第 {activePageNum} / {totalPagesCount} 页
+                    const totalChars = paragraphs.reduce((acc, s) => acc + s.length, 0);
+                    return (
+                      <div className="relative px-5 pt-2.5 pb-3 rounded-2xl text-[14.5px] leading-[1.82] border w-full max-w-[1040px] flex flex-col min-h-[var(--dock-bubble-min,118px)] max-h-[var(--dock-bubble-max,196px)] bg-white/95 dark:bg-gray-900/95 border-stone-200/90 dark:border-gray-700/70 shadow-xs text-stone-700 dark:text-gray-200">
+                        <div className="flex items-center justify-between gap-3 mb-2 shrink-0 border-b border-stone-100 dark:border-gray-800 pb-1.5">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="inline-flex shrink-0 items-center px-2.5 py-0.5 rounded-full bg-[#0e7490] text-white text-[11px] font-semibold tabular-nums">
+                              第 {activePageNum} / {totalPagesCount} 页讲稿
+                            </span>
+                            {currentSceneObj?.title && (
+                              <span
+                                className="text-[12.5px] font-semibold text-stone-800 dark:text-gray-100 truncate max-w-[280px]"
+                                title={currentSceneObj.title}
+                              >
+                                {currentSceneObj.title}
                               </span>
-                              {currentSceneObj?.title && (
-                                <span
-                                  className="text-[12.5px] font-semibold text-stone-800 dark:text-gray-100 truncate max-w-[260px]"
-                                  title={currentSceneObj.title}
-                                >
-                                  {currentSceneObj.title}
-                                </span>
-                              )}
-                              <span className="text-[12px] font-medium text-[#0e7490] dark:text-cyan-400 shrink-0">
-                                逐字授课稿
-                              </span>
-                              {paragraphs.length > 0 && (
-                                <span className="text-[11px] text-stone-400 dark:text-gray-500 tabular-nums shrink-0">
-                                  共 {paragraphs.length} 段 · 约 {totalChars} 字
-                                </span>
-                              )}
-                              {activeIndex >= 0 && engineMode === 'playing' && (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-cyan-50 dark:bg-cyan-950/60 text-[10.5px] font-medium text-[#0e7490] dark:text-cyan-300 shrink-0">
-                                  正在演示第 {activeIndex + 1} 段
-                                </span>
-                              )}
-                            </div>
+                            )}
                             {paragraphs.length > 0 && (
-                              <div className="flex items-center gap-1 shrink-0">
+                              <span className="text-[11px] text-stone-400 dark:text-gray-500 tabular-nums shrink-0">
+                                约 {totalChars} 字{paragraphs.length > 1 ? ` · 上下滑动看本页全稿` : ''}
+                              </span>
+                            )}
+                          </div>
+                          {paragraphs.length > 0 && (
+                            <div className="flex items-center gap-1 shrink-0">
                               <button
                                 type="button"
                                 data-testid="qisi-export-script-docx-btn"
@@ -1869,62 +1862,54 @@ export function Roundtable({
                                   </>
                                 )}
                               </button>
-                              </div>
-                            )}
-                          </div>
-                          <div
-                            ref={bubbleScrollRef}
-                            className="overflow-y-auto pr-2 flex-1 space-y-2.5 select-text"
-                          >
-                            {paragraphs.length > 0 ? (
-                              paragraphs.map((para, idx) => {
-                                const isActive = idx === activeIndex;
-                                return (
-                                  <div
-                                    key={idx}
-                                    ref={(el) => {
-                                      if (isActive && el) {
-                                        el.scrollIntoView({
-                                          block: 'nearest',
-                                          behavior: 'smooth',
-                                        });
-                                      }
-                                    }}
-                                    className={cn(
-                                      'text-[14.5px] leading-[1.82] whitespace-pre-wrap rounded-lg transition-colors px-2.5 py-1.5',
-                                      isActive
-                                        ? 'bg-cyan-50/75 dark:bg-cyan-950/40 border-l-[3px] border-[#0e7490] text-stone-900 dark:text-gray-100 font-normal'
-                                        : 'text-stone-700 dark:text-gray-200 hover:bg-stone-50/80 dark:hover:bg-gray-800/40',
-                                    )}
-                                  >
-                                    {paragraphs.length > 1 && (
-                                      <span
-                                        className={cn(
-                                          'inline-flex items-center justify-center min-w-[28px] h-[19px] px-1.5 mr-2 rounded-md text-[10.5px] font-semibold align-middle tabular-nums',
-                                          isActive
-                                            ? 'bg-[#0e7490] text-white'
-                                            : 'bg-stone-100 text-[#0e7490] dark:bg-gray-800 dark:text-cyan-300',
-                                        )}
-                                      >
-                                        段{idx + 1}
-                                      </span>
-                                    )}
-                                    <span>{para}</span>
-                                  </div>
-                                );
-                              })
-                            ) : (
-                              <p className="text-[13.5px] text-stone-400 dark:text-gray-500 py-2">
-                                当前页教师逐字授课稿尚未生成或为空；可在右侧 AI 备课助手中输入指令补充讲稿，或点击上方「课件精修」直接编辑。
-                              </p>
-                            )}
-                          </div>
+                            </div>
+                          )}
                         </div>
-                      );
-                    })()}
-                  </motion.div>
-                )}
-              </AnimatePresence>
+                        <div
+                          ref={bubbleScrollRef}
+                          className="overflow-y-auto pr-2 flex-1 space-y-2.5 select-text"
+                        >
+                          {paragraphs.length > 0 ? (
+                            paragraphs.map((para, idx) => {
+                              const isActive = isPlayingLecture && idx === activeIndex;
+                              return (
+                                <p
+                                  key={`${currentSceneObj?.id ?? activePageNum}-p-${idx}`}
+                                  ref={(el) => {
+                                    if (isActive && el) {
+                                      el.scrollIntoView({
+                                        block: 'nearest',
+                                        behavior: 'smooth',
+                                      });
+                                    }
+                                  }}
+                                  className={cn(
+                                    'text-[14.5px] leading-[1.82] whitespace-pre-wrap rounded-lg transition-colors px-2 py-1 m-0',
+                                    isActive
+                                      ? 'bg-cyan-50/75 dark:bg-cyan-950/40 border-l-[3px] border-[#0e7490] text-stone-900 dark:text-gray-100'
+                                      : 'text-stone-700 dark:text-gray-200',
+                                  )}
+                                >
+                                  {idx === 0 && (
+                                    <span className="inline-flex items-center justify-center px-1.5 h-[19px] mr-2 rounded-md text-[10.5px] font-semibold align-middle tabular-nums bg-cyan-50 text-[#0e7490] border border-cyan-200/80 dark:bg-cyan-950/60 dark:text-cyan-300 dark:border-cyan-800">
+                                      P{activePageNum}
+                                    </span>
+                                  )}
+                                  <span>{para}</span>
+                                </p>
+                              );
+                            })
+                          ) : (
+                            <p className="text-[13.5px] text-stone-400 dark:text-gray-500 py-2">
+                              第 {activePageNum} 页教师逐字授课稿尚未生成或为空；可在右侧 AI 备课助手中输入指令补充讲稿，或点击上方「课件精修」直接编辑。
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
             </div>
           </div>
 
